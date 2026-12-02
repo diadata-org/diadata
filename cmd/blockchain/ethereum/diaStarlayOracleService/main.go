@@ -62,7 +62,6 @@ func main() {
 		"0x0000000000000000000000000000000000000000", //ETH
 		"0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599", //WBTC
 		"0x0000000000000000000000000000000000000000", //ASTR
-		"0x0000000000000000000000000000000000000000", //SDN
 		"0x6B175474E89094C44Da98b954EedeAC495271d0F", //DAI
 		"0x0000000000000000000000000000000000000000", //BNB
 		"0x0000000000000000000000000000000000000000", //DOT
@@ -75,7 +74,6 @@ func main() {
 		"Ethereum", //ETH
 		"Ethereum", //WBTC
 		"Astar", //ASTR
-		"Shiden", //SDN
 		"Ethereum", //DAI
 		"BinanceSmartChain", //BNB
 		"Polkadot", //DOT
@@ -88,7 +86,6 @@ func main() {
 		"ethereum",
 		"wrapped-bitcoin",
 		"astar",
-		"shiden",
 		"dai",
 		"binancecoin",
 		"polkadot",
