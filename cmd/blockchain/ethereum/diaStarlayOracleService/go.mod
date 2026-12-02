@@ -9,3 +9,6 @@ require (
 	github.com/matryer/is v1.4.1 // indirect
 	github.com/tidwall/gjson v1.12.1
 )
+
+// Upstream repository was deleted; only its go.mod is needed for module graph resolution.
+replace github.com/carterjones/go-cloudflare-scraper => ./stubs/go-cloudflare-scraper
