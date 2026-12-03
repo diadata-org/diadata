@@ -62,13 +62,9 @@ func main() {
 		"0x0000000000000000000000000000000000000000", //ETH
 		"0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599", //WBTC
 		"0x0000000000000000000000000000000000000000", //ASTR
-		"0x0000000000000000000000000000000000000000", //SDN
 		"0x6B175474E89094C44Da98b954EedeAC495271d0F", //DAI
-		"0xe9e7CEA3DedcA5984780Bafc599bD69ADd087D56", //BUSD
 		"0x0000000000000000000000000000000000000000", //BNB
-		"0x0000000000000000000000000000000000001010", //MATIC
 		"0x0000000000000000000000000000000000000000", //DOT
-		"0xE511ED88575C57767BAfb72BfD10775413E3F2b0", //nASTR
 		"vDOT",                                       //vDOT
 		"vASTR",                                      //vASTR
 	}
@@ -78,13 +74,9 @@ func main() {
 		"Ethereum", //ETH
 		"Ethereum", //WBTC
 		"Astar", //ASTR
-		"Shiden", //SDN
 		"Ethereum", //DAI
-		"BinanceSmartChain", //BUSD
 		"BinanceSmartChain", //BNB
-		"Polygon", //MATIC
 		"Polkadot", //DOT
-		"Astar", //nASTR
 		"Bifrost", //vDOT
 		"Bifrost", //vASTR
 	}
@@ -94,13 +86,9 @@ func main() {
 		"ethereum",
 		"wrapped-bitcoin",
 		"astar",
-		"shiden",
 		"dai",
-		"binance-usd",
 		"binancecoin",
-		"polygon-ecosystem-token",
 		"polkadot",
-		"liquid-astr",
 		"voucher-dot",
 		"bifrost-voucher-astr",
 	}
