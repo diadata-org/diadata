@@ -320,17 +320,28 @@ jobs:
     needs: [detect-service-changes, build-and-deploy]
     if: needs.detect-service-changes.outputs.has-changes == 'true' && needs.build-and-deploy.result == 'success'
     runs-on: ubuntu-latest
+    environment: aws-cluster-backend-release
     strategy:
       matrix:
         service: ${{ fromJson(needs.detect-service-changes.outputs.services) }}
       fail-fast: false
 
     steps:
+      - name: Create GitHub App token for aws-cluster-backend
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.AWS_CLUSTER_BACKEND_APP_ID }}
+          private-key: ${{ secrets.AWS_CLUSTER_BACKEND_APP_KEY }}
+          owner: diadata-org
+          repositories: aws-cluster-backend
+          permission-contents: write
+
       - name: Checkout aws-cluster-backend
         uses: actions/checkout@v4
         with:
           repository: diadata-org/aws-cluster-backend
-          token: ${{ secrets.AWS_CLUSTER_BACKEND_PAT }}
+          token: ${{ steps.app-token.outputs.token }}
           path: aws-cluster-backend
 
       - name: Update helm values for ${{ matrix.service.name }}
