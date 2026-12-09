@@ -5,12 +5,21 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/diadata-org/diadata/pkg/dia"
 	"github.com/go-redis/redis"
 	clientInfluxdb "github.com/influxdata/influxdb1-client/v2"
 )
+
+// filterScales are the retention-policy suffixes available for aggregated filter tables.
+var filterScales = map[string]bool{"5m": true, "30m": true, "1h": true, "4h": true, "1d": true, "1w": true}
+
+// escapeInfluxString escapes a value for use inside a single-quoted InfluxQL string literal.
+func escapeInfluxString(s string) string {
+	return strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(s)
+}
 
 // SetFilter stores a filter point
 func (datastore *DB) SetFilter(filter string, asset dia.Asset, exchange string, value float64, t time.Time) error {
@@ -28,11 +37,11 @@ func (datastore *DB) SetFilter(filter string, asset dia.Asset, exchange string, 
 
 func (datastore *DB) GetFilterPointsAsset(filter string, exchange string, address string, blockchain string, starttime time.Time, endtime time.Time) (*Points, error) {
 
-	exchangeQuery := "AND exchange='" + exchange + "' "
+	exchangeQuery := "AND exchange='" + escapeInfluxString(exchange) + "' "
 
 	q := fmt.Sprintf("SELECT time,address,blockchain,exchange,filter,symbol,value FROM %s"+
 		" WHERE filter='%s' %s AND address='%s' and blockchain='%s' AND time>%d and time<=%d ORDER BY DESC",
-		influxDbFiltersTable, filter, exchangeQuery, address, blockchain, starttime.UnixNano(), endtime.UnixNano())
+		influxDbFiltersTable, escapeInfluxString(filter), exchangeQuery, escapeInfluxString(address), escapeInfluxString(blockchain), starttime.UnixNano(), endtime.UnixNano())
 
 	res, err := queryInfluxDB(datastore.influxClient, q)
 	if err != nil {
@@ -65,7 +74,11 @@ func (datastore *DB) GetFilterPoints(filter string, exchange string, symbol stri
 	}
 	topAsset := sortedAssets[0]
 
-	exchangeQuery := "and exchange='" + exchange + "' "
+	if scale != "" && !filterScales[scale] {
+		return &Points{}, errors.New("invalid scale")
+	}
+
+	exchangeQuery := "and exchange='" + escapeInfluxString(exchange) + "' "
 	table := ""
 	//	5m 30m 1h 4h 1d 1w
 	if scale != "" {
@@ -81,7 +94,7 @@ func (datastore *DB) GetFilterPoints(filter string, exchange string, symbol stri
 
 	q := fmt.Sprintf("SELECT time,exchange,filter,symbol,value FROM %s"+
 		" WHERE filter='%s' %sand address='%s' and blockchain='%s' and time>%d and time<%d ORDER BY DESC",
-		table, filter, exchangeQuery, topAsset.Address, topAsset.Blockchain, starttime.UnixNano(), endtime.UnixNano())
+		table, escapeInfluxString(filter), exchangeQuery, escapeInfluxString(topAsset.Address), escapeInfluxString(topAsset.Blockchain), starttime.UnixNano(), endtime.UnixNano())
 
 	res, err := queryInfluxDB(datastore.influxClient, q)
 	if err != nil {
@@ -97,6 +110,9 @@ func (datastore *DB) GetFilterPoints(filter string, exchange string, symbol stri
 
 func (datastore *DB) GetFilter(filter string, topAsset dia.Asset, scale string, starttime time.Time, endtime time.Time) ([]dia.FilterPoint, error) {
 	var allFilters []dia.FilterPoint
+	if scale != "" && !filterScales[scale] {
+		return allFilters, errors.New("invalid scale")
+	}
 	table := ""
 	//	5m 30m 1h 4h 1d 1w
 	if scale != "" {
@@ -112,7 +128,7 @@ func (datastore *DB) GetFilter(filter string, topAsset dia.Asset, scale string, 
 
 	q := fmt.Sprintf("SELECT last(*) FROM %s"+
 		" WHERE filter='%s' and address='%s' and blockchain='%s' and time>%d and time<%d and allExchanges=true group by time(1d) fill(previous) ORDER BY DESC",
-		table, filter, topAsset.Address, topAsset.Blockchain, starttime.UnixNano(), endtime.UnixNano())
+		table, escapeInfluxString(filter), escapeInfluxString(topAsset.Address), escapeInfluxString(topAsset.Blockchain), starttime.UnixNano(), endtime.UnixNano())
 
 	res, err := queryInfluxDB(datastore.influxClient, q)
 	if err != nil {
@@ -177,7 +193,7 @@ func (datastore *DB) GetFilterAllExchanges(
 	GROUP BY "exchange"
 	ORDER BY DESC
 	LIMIT 1`,
-		influxDbFiltersTable, filter, address, blockchain, starttime.UnixNano(), endtime.UnixNano())
+		influxDbFiltersTable, escapeInfluxString(filter), escapeInfluxString(address), escapeInfluxString(blockchain), starttime.UnixNano(), endtime.UnixNano())
 
 	res, err := queryInfluxDB(datastore.influxClient, q)
 	if err != nil {
