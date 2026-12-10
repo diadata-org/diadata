@@ -9,6 +9,7 @@ func TestEscapeInfluxRegex(t *testing.T) {
 		"Uniswap.V3":  `Uniswap\.V3`,
 		"a/b":         `a\/b`,
 		"x|y":         `x\|y`,
+		"x|":          `x\|`,
 		`x\`:          `x\\`,
 		"Curvefi-Eth": "Curvefi-Eth",
 	}

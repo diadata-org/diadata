@@ -397,7 +397,7 @@ func (datastore *DB) GetTradesByExchangesFull(
 		for _, exchange := range exchanges {
 			subQuery = subQuery + fmt.Sprintf("%s|", escapeInfluxRegex(exchange))
 		}
-		subQuery = "AND exchange =~ /" + strings.TrimRight(subQuery, "|") + "/"
+		subQuery = "AND exchange =~ /" + strings.TrimSuffix(subQuery, "|") + "/"
 
 		if len(baseassets) > 0 {
 			for i, baseasset := range baseassets {
@@ -477,7 +477,7 @@ func (datastore *DB) GetTradesByExchangesBatchedFull(
 			for _, exchange := range exchanges {
 				subQuery = subQuery + fmt.Sprintf("%s|", escapeInfluxRegex(exchange))
 			}
-			subQuery = "and exchange =~ /" + strings.TrimRight(subQuery, "|") + "/"
+			subQuery = "and exchange =~ /" + strings.TrimSuffix(subQuery, "|") + "/"
 		}
 
 		if len(baseassets) > 0 {
@@ -549,7 +549,7 @@ func (datastore *DB) GetxcTradesByExchangesBatched(
 			for _, exchange := range exchanges {
 				subQueryExchanges = subQueryExchanges + fmt.Sprintf("%s|", escapeInfluxRegex(exchange))
 			}
-			subQueryExchanges = "AND exchange =~ /" + strings.TrimRight(subQueryExchanges, "|") + "/"
+			subQueryExchanges = "AND exchange =~ /" + strings.TrimSuffix(subQueryExchanges, "|") + "/"
 		}
 
 		if len(quoteassets) > 0 {
