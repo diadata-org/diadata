@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/diadata-org/diadata/pkg/dia"
@@ -15,11 +14,6 @@ import (
 
 // filterScales are the retention-policy suffixes available for aggregated filter tables.
 var filterScales = map[string]bool{"5m": true, "30m": true, "1h": true, "4h": true, "1d": true, "1w": true}
-
-// escapeInfluxString escapes a value for use inside a single-quoted InfluxQL string literal.
-func escapeInfluxString(s string) string {
-	return strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(s)
-}
 
 // SetFilter stores a filter point
 func (datastore *DB) SetFilter(filter string, asset dia.Asset, exchange string, value float64, t time.Time) error {

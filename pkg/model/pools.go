@@ -52,7 +52,7 @@ func (datastore *DB) GetPoolInflux(poolAddress string, starttime time.Time, endt
 
 	pools := []dia.Pool{}
 	queryString := "SELECT \"exchange\",\"blockchain\",volumes FROM %s WHERE address='%s' AND time >= %d AND time < %d ORDER BY DESC"
-	q := fmt.Sprintf(queryString, influxDbDEXPoolTable, poolAddress, starttime.UnixNano(), endtime.UnixNano())
+	q := fmt.Sprintf(queryString, influxDbDEXPoolTable, escapeInfluxString(poolAddress), starttime.UnixNano(), endtime.UnixNano())
 
 	res, err := queryInfluxDB(datastore.influxClient, q)
 	if err != nil {

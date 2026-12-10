@@ -38,7 +38,7 @@ func (datastore *DB) GetVolumeInflux(asset dia.Asset, exchange string, starttime
 		AND filter='%s' 
 		AND time > %d AND time<= %d
 		`
-		q = fmt.Sprintf(queryString, influxDbFiltersTable, exchange, volumeKey, starttime.UnixNano(), endtime.UnixNano())
+		q = fmt.Sprintf(queryString, influxDbFiltersTable, escapeInfluxString(exchange), escapeInfluxString(volumeKey), starttime.UnixNano(), endtime.UnixNano())
 	} else if exchange == "" {
 		queryString := `
 		SELECT SUM(value) 
@@ -48,7 +48,7 @@ func (datastore *DB) GetVolumeInflux(asset dia.Asset, exchange string, starttime
 		AND filter='%s' 
 		AND time > %d AND time<= %d
 		`
-		q = fmt.Sprintf(queryString, influxDbFiltersTable, asset.Address, asset.Blockchain, volumeKey, starttime.UnixNano(), endtime.UnixNano())
+		q = fmt.Sprintf(queryString, influxDbFiltersTable, escapeInfluxString(asset.Address), escapeInfluxString(asset.Blockchain), escapeInfluxString(volumeKey), starttime.UnixNano(), endtime.UnixNano())
 	} else {
 		queryString := `
 		SELECT SUM(value) 
@@ -58,7 +58,7 @@ func (datastore *DB) GetVolumeInflux(asset dia.Asset, exchange string, starttime
 		AND filter='%s' 
 		AND time > %d AND time<= %d
 		`
-		q = fmt.Sprintf(queryString, influxDbFiltersTable, asset.Address, asset.Blockchain, exchange, volumeKey, starttime.UnixNano(), endtime.UnixNano())
+		q = fmt.Sprintf(queryString, influxDbFiltersTable, escapeInfluxString(asset.Address), escapeInfluxString(asset.Blockchain), escapeInfluxString(exchange), escapeInfluxString(volumeKey), starttime.UnixNano(), endtime.UnixNano())
 	}
 
 	var errorString string
@@ -115,8 +115,8 @@ func (datastore *DB) GetVolumesAllExchanges(asset dia.Asset, starttime time.Time
 		AND time<=%d 
 		GROUP BY exchange`,
 		influxDbFiltersTable,
-		asset.Address,
-		asset.Blockchain,
+		escapeInfluxString(asset.Address),
+		escapeInfluxString(asset.Blockchain),
 		starttime.UnixNano(),
 		endtime.UnixNano(),
 	)
@@ -173,8 +173,8 @@ func (datastore *DB) GetExchangePairVolumes(asset dia.Asset, starttime time.Time
 		GROUP BY "exchange","basetokenaddress","basetokenblockchain","pooladdress"
 		`,
 		influxDbTradesTable,
-		asset.Address,
-		asset.Blockchain,
+		escapeInfluxString(asset.Address),
+		escapeInfluxString(asset.Blockchain),
 		starttime.UnixNano(),
 		endtime.UnixNano(),
 	)
@@ -241,12 +241,12 @@ func (datastore *DB) GetExchangePairVolume(
 			)
 		`,
 		influxDbTradesTable,
-		ep.UnderlyingPair.QuoteToken.Address,
-		ep.UnderlyingPair.QuoteToken.Blockchain,
-		ep.UnderlyingPair.BaseToken.Address,
-		ep.UnderlyingPair.BaseToken.Blockchain,
-		pooladdress,
-		ep.Exchange,
+		escapeInfluxString(ep.UnderlyingPair.QuoteToken.Address),
+		escapeInfluxString(ep.UnderlyingPair.QuoteToken.Blockchain),
+		escapeInfluxString(ep.UnderlyingPair.BaseToken.Address),
+		escapeInfluxString(ep.UnderlyingPair.BaseToken.Blockchain),
+		escapeInfluxString(pooladdress),
+		escapeInfluxString(ep.Exchange),
 		starttime.UnixNano(),
 		endtime.UnixNano(),
 	)

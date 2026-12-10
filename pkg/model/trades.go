@@ -59,10 +59,10 @@ func (datastore *DB) GetTradeInflux(asset dia.Asset, exchange string, endtime ti
 	var q string
 	if exchange != "" {
 		queryString := "SELECT estimatedUSDPrice,\"exchange\",foreignTradeID,\"pair\",price,\"symbol\",volume FROM %s WHERE quotetokenaddress='%s' AND quotetokenblockchain='%s' AND exchange='%s' AND time >= %d AND time < %d ORDER BY DESC LIMIT 1"
-		q = fmt.Sprintf(queryString, influxDbTradesTable, asset.Address, asset.Blockchain, exchange, starttime.UnixNano(), endtime.UnixNano())
+		q = fmt.Sprintf(queryString, influxDbTradesTable, escapeInfluxString(asset.Address), escapeInfluxString(asset.Blockchain), escapeInfluxString(exchange), starttime.UnixNano(), endtime.UnixNano())
 	} else {
 		queryString := "SELECT estimatedUSDPrice,\"exchange\",foreignTradeID,\"pair\",price,\"symbol\",volume FROM %s WHERE quotetokenaddress='%s' AND quotetokenblockchain='%s' AND time >= %d AND time < %d ORDER BY DESC LIMIT 1"
-		q = fmt.Sprintf(queryString, influxDbTradesTable, asset.Address, asset.Blockchain, starttime.UnixNano(), endtime.UnixNano())
+		q = fmt.Sprintf(queryString, influxDbTradesTable, escapeInfluxString(asset.Address), escapeInfluxString(asset.Blockchain), starttime.UnixNano(), endtime.UnixNano())
 	}
 
 	/// TODO
@@ -118,7 +118,7 @@ func (datastore *DB) GetOldTradesFromInflux(table string, exchange string, verif
 		queryString = "SELECT estimatedUSDPrice,\"exchange\",foreignTradeID,\"pair\",price,\"symbol\",volume" +
 			addQueryString +
 			" FROM %s WHERE exchange='%s' and time>=%d and time<%d order by asc"
-		query = fmt.Sprintf(queryString, table, exchange, timeInit.UnixNano(), timeFinal.UnixNano())
+		query = fmt.Sprintf(queryString, table, escapeInfluxString(exchange), timeInit.UnixNano(), timeFinal.UnixNano())
 	}
 	res, err := queryInfluxDB(datastore.influxClient, query)
 	if err != nil {
@@ -395,17 +395,17 @@ func (datastore *DB) GetTradesByExchangesFull(
 	subQueryBase := ""
 	if len(exchanges) > 0 {
 		for _, exchange := range exchanges {
-			subQuery = subQuery + fmt.Sprintf("%s|", exchange)
+			subQuery = subQuery + fmt.Sprintf("%s|", escapeInfluxRegex(exchange))
 		}
 		subQuery = "AND exchange =~ /" + strings.TrimRight(subQuery, "|") + "/"
 
 		if len(baseassets) > 0 {
 			for i, baseasset := range baseassets {
 				if i == 0 {
-					subQueryBase = subQueryBase + fmt.Sprintf(` AND ((basetokenaddress='%s' AND basetokenblockchain='%s')`, baseasset.Address, baseasset.Blockchain)
+					subQueryBase = subQueryBase + fmt.Sprintf(` AND ((basetokenaddress='%s' AND basetokenblockchain='%s')`, escapeInfluxString(baseasset.Address), escapeInfluxString(baseasset.Blockchain))
 
 				} else {
-					subQueryBase = subQueryBase + fmt.Sprintf(` OR (basetokenaddress='%s' AND basetokenblockchain='%s')`, baseasset.Address, baseasset.Blockchain)
+					subQueryBase = subQueryBase + fmt.Sprintf(` OR (basetokenaddress='%s' AND basetokenblockchain='%s')`, escapeInfluxString(baseasset.Address), escapeInfluxString(baseasset.Blockchain))
 				}
 			}
 			subQueryBase = subQueryBase + ") "
@@ -417,7 +417,7 @@ func (datastore *DB) GetTradesByExchangesFull(
 	WHERE (quotetokenaddress='%s' and quotetokenblockchain='%s') %s %s 
 	AND estimatedUSDPrice > 0 
 	AND time > %d AND time <= %d `,
-		influxDbTradesTable, asset.Address, asset.Blockchain, subQuery, subQueryBase, startTime.UnixNano(), endTime.UnixNano())
+		influxDbTradesTable, escapeInfluxString(asset.Address), escapeInfluxString(asset.Blockchain), subQuery, subQueryBase, startTime.UnixNano(), endTime.UnixNano())
 	if maxTrades > 0 {
 		query += fmt.Sprintf("ORDER BY DESC LIMIT %d ", maxTrades)
 	}
@@ -475,7 +475,7 @@ func (datastore *DB) GetTradesByExchangesBatchedFull(
 		subQueryBase := ""
 		if len(exchanges) > 0 {
 			for _, exchange := range exchanges {
-				subQuery = subQuery + fmt.Sprintf("%s|", exchange)
+				subQuery = subQuery + fmt.Sprintf("%s|", escapeInfluxRegex(exchange))
 			}
 			subQuery = "and exchange =~ /" + strings.TrimRight(subQuery, "|") + "/"
 		}
@@ -483,10 +483,10 @@ func (datastore *DB) GetTradesByExchangesBatchedFull(
 		if len(baseassets) > 0 {
 			for i, baseasset := range baseassets {
 				if i == 0 {
-					subQueryBase = subQueryBase + fmt.Sprintf(` and ((basetokenaddress='%s' and basetokenblockchain='%s')`, baseasset.Address, baseasset.Blockchain)
+					subQueryBase = subQueryBase + fmt.Sprintf(` and ((basetokenaddress='%s' and basetokenblockchain='%s')`, escapeInfluxString(baseasset.Address), escapeInfluxString(baseasset.Blockchain))
 
 				} else {
-					subQueryBase = subQueryBase + fmt.Sprintf(` or (basetokenaddress='%s' and basetokenblockchain='%s')`, baseasset.Address, baseasset.Blockchain)
+					subQueryBase = subQueryBase + fmt.Sprintf(` or (basetokenaddress='%s' and basetokenblockchain='%s')`, escapeInfluxString(baseasset.Address), escapeInfluxString(baseasset.Blockchain))
 				}
 
 			}
@@ -499,7 +499,7 @@ func (datastore *DB) GetTradesByExchangesBatchedFull(
 		WHERE (quotetokenaddress='%s' AND quotetokenblockchain='%s') %s %s 
 		AND estimatedUSDPrice > 0 
 		AND time > %d AND time <= %d ; `,
-			influxDbTradesTable, quoteasset.Address, quoteasset.Blockchain, subQuery, subQueryBase, startTimes[i].UnixNano(), endTimes[i].UnixNano())
+			influxDbTradesTable, escapeInfluxString(quoteasset.Address), escapeInfluxString(quoteasset.Blockchain), subQuery, subQueryBase, startTimes[i].UnixNano(), endTimes[i].UnixNano())
 	}
 	log.Info("query: ", query)
 	res, err := queryInfluxDB(datastore.influxClient, query)
@@ -547,7 +547,7 @@ func (datastore *DB) GetxcTradesByExchangesBatched(
 		subQueryAssets := ""
 		if len(exchanges) > 0 {
 			for _, exchange := range exchanges {
-				subQueryExchanges = subQueryExchanges + fmt.Sprintf("%s|", exchange)
+				subQueryExchanges = subQueryExchanges + fmt.Sprintf("%s|", escapeInfluxRegex(exchange))
 			}
 			subQueryExchanges = "AND exchange =~ /" + strings.TrimRight(subQueryExchanges, "|") + "/"
 		}
@@ -555,10 +555,10 @@ func (datastore *DB) GetxcTradesByExchangesBatched(
 		if len(quoteassets) > 0 {
 			for i, quoteasset := range quoteassets {
 				if i == 0 {
-					subQueryAssets = subQueryAssets + fmt.Sprintf(` AND ((quotetokenaddress='%s' AND quotetokenblockchain='%s')`, quoteasset.Address, quoteasset.Blockchain)
+					subQueryAssets = subQueryAssets + fmt.Sprintf(` AND ((quotetokenaddress='%s' AND quotetokenblockchain='%s')`, escapeInfluxString(quoteasset.Address), escapeInfluxString(quoteasset.Blockchain))
 
 				} else {
-					subQueryAssets = subQueryAssets + fmt.Sprintf(` OR (quotetokenaddress='%s' AND quotetokenblockchain='%s')`, quoteasset.Address, quoteasset.Blockchain)
+					subQueryAssets = subQueryAssets + fmt.Sprintf(` OR (quotetokenaddress='%s' AND quotetokenblockchain='%s')`, escapeInfluxString(quoteasset.Address), escapeInfluxString(quoteasset.Blockchain))
 				}
 
 			}
@@ -649,10 +649,10 @@ func (datastore *DB) GetTradesByFeedSelection(
 						pairsQuery += fmt.Sprintf(`
 							( quotetokenaddress='%s' AND quotetokenblockchain='%s' AND basetokenaddress='%s' and basetokenblockchain='%s')
 							`,
-							pair.QuoteToken.Address,
-							pair.QuoteToken.Blockchain,
-							pair.BaseToken.Address,
-							pair.BaseToken.Blockchain,
+							escapeInfluxString(pair.QuoteToken.Address),
+							escapeInfluxString(pair.QuoteToken.Blockchain),
+							escapeInfluxString(pair.BaseToken.Address),
+							escapeInfluxString(pair.BaseToken.Blockchain),
 						)
 					}
 				} else {
@@ -662,7 +662,7 @@ func (datastore *DB) GetTradesByFeedSelection(
 						} else {
 							pairsQuery += " OR "
 						}
-						pairsQuery += fmt.Sprintf(" pooladdress='%s' ", pool.Address)
+						pairsQuery += fmt.Sprintf(" pooladdress='%s' ", escapeInfluxString(pool.Address))
 					}
 				}
 				if len(exchangepairs.Pairs) > 0 || len(exchangepairs.Pools) > 0 {
@@ -670,7 +670,7 @@ func (datastore *DB) GetTradesByFeedSelection(
 				}
 
 				if exchangepairs.Exchange.Name != "" {
-					exchangeQuery += fmt.Sprintf(`(exchange='%s' %s)`, exchangepairs.Exchange.Name, pairsQuery)
+					exchangeQuery += fmt.Sprintf(`(exchange='%s' %s)`, escapeInfluxString(exchangepairs.Exchange.Name), pairsQuery)
 				} else {
 					// Take into account trades on all exchanges.
 					exchangeQuery += fmt.Sprintf(`exchange=~/./ %s`, pairsQuery)
@@ -684,8 +684,8 @@ func (datastore *DB) GetTradesByFeedSelection(
 			query += fmt.Sprintf(`
 			( (quotetokenaddress='%s' AND quotetokenblockchain='%s') %s ) 
 			`,
-				item.Asset.Address,
-				item.Asset.Blockchain,
+				escapeInfluxString(item.Asset.Address),
+				escapeInfluxString(item.Asset.Blockchain),
 				exchangeQuery,
 			)
 		}
@@ -782,10 +782,10 @@ func (datastore *DB) GetAggregatedFeedSelection(
 					pairsQuery += fmt.Sprintf(`
 							( quotetokenaddress='%s' AND quotetokenblockchain='%s' AND basetokenaddress='%s' and basetokenblockchain='%s')
 							`,
-						pair.QuoteToken.Address,
-						pair.QuoteToken.Blockchain,
-						pair.BaseToken.Address,
-						pair.BaseToken.Blockchain,
+						escapeInfluxString(pair.QuoteToken.Address),
+						escapeInfluxString(pair.QuoteToken.Blockchain),
+						escapeInfluxString(pair.BaseToken.Address),
+						escapeInfluxString(pair.BaseToken.Blockchain),
 					)
 				}
 			} else {
@@ -795,7 +795,7 @@ func (datastore *DB) GetAggregatedFeedSelection(
 					} else {
 						pairsQuery += " OR "
 					}
-					pairsQuery += fmt.Sprintf(" pooladdress='%s' ", pool.Address)
+					pairsQuery += fmt.Sprintf(" pooladdress='%s' ", escapeInfluxString(pool.Address))
 				}
 			}
 			if len(exchangepairs.Pairs) > 0 || len(exchangepairs.Pools) > 0 {
@@ -803,7 +803,7 @@ func (datastore *DB) GetAggregatedFeedSelection(
 			}
 
 			if exchangepairs.Exchange.Name != "" {
-				exchangeQuery += fmt.Sprintf(`(exchange='%s' %s)`, exchangepairs.Exchange.Name, pairsQuery)
+				exchangeQuery += fmt.Sprintf(`(exchange='%s' %s)`, escapeInfluxString(exchangepairs.Exchange.Name), pairsQuery)
 			} else {
 				// Take into account trades on all exchanges.
 				exchangeQuery += fmt.Sprintf(`exchange=~/./ %s`, pairsQuery)
@@ -817,8 +817,8 @@ func (datastore *DB) GetAggregatedFeedSelection(
 		query += fmt.Sprintf(`
 			( (quotetokenaddress='%s' AND quotetokenblockchain='%s') %s ) 
 			`,
-			item.Asset.Address,
-			item.Asset.Blockchain,
+			escapeInfluxString(item.Asset.Address),
+			escapeInfluxString(item.Asset.Blockchain),
 			exchangeQuery,
 		)
 	}
@@ -926,17 +926,17 @@ func (datastore *DB) GetTradesByExchangepairs(exchangepairMap map[string][]dia.P
 				pairsQuery += fmt.Sprintf(`
 				( quotetokenaddress='%s' AND quotetokenblockchain='%s' AND basetokenaddress='%s' and basetokenblockchain='%s')
 				`,
-					pair.QuoteToken.Address,
-					pair.QuoteToken.Blockchain,
-					pair.BaseToken.Address,
-					pair.BaseToken.Blockchain,
+					escapeInfluxString(pair.QuoteToken.Address),
+					escapeInfluxString(pair.QuoteToken.Blockchain),
+					escapeInfluxString(pair.BaseToken.Address),
+					escapeInfluxString(pair.BaseToken.Blockchain),
 				)
 			}
 			pairsQuery += " ) "
 		}
 
 		// Main query for trades by exchange.
-		query += fmt.Sprintf(" ( exchange='%s' %s ) ", exchange, pairsQuery)
+		query += fmt.Sprintf(" ( exchange='%s' %s ) ", escapeInfluxString(exchange), pairsQuery)
 		CEXCount++
 	}
 
@@ -955,13 +955,13 @@ func (datastore *DB) GetTradesByExchangepairs(exchangepairMap map[string][]dia.P
 				if i != 0 {
 					poolsQuery += " OR "
 				}
-				poolsQuery += fmt.Sprintf("( pooladdress='%s' )", pooladdress)
+				poolsQuery += fmt.Sprintf("( pooladdress='%s' )", escapeInfluxString(pooladdress))
 			}
 			poolsQuery += " ) "
 		}
 
 		// Main query for trades by exchange.
-		query += fmt.Sprintf(" ( exchange='%s' %s ) ", exchange, poolsQuery)
+		query += fmt.Sprintf(" ( exchange='%s' %s ) ", escapeInfluxString(exchange), poolsQuery)
 		DEXCount++
 	}
 
@@ -1048,7 +1048,7 @@ func (datastore *DB) GetLastTrades(asset dia.Asset, exchange string, timestamp t
 		AND estimatedUSDPrice>0 
 		ORDER BY DESC LIMIT %d
 		`
-		q = fmt.Sprintf(queryString, influxDbTradesTable, timestamp.UnixNano(), timestamp.UnixNano(), asset.Address, asset.Blockchain, maxTrades)
+		q = fmt.Sprintf(queryString, influxDbTradesTable, timestamp.UnixNano(), timestamp.UnixNano(), escapeInfluxString(asset.Address), escapeInfluxString(asset.Blockchain), maxTrades)
 	} else if (dia.Asset{}) == asset {
 		queryString = `
 		SELECT estimatedUSDPrice,"exchange",foreignTradeID,"pair",price,"symbol",volume,"verified","basetokenblockchain","basetokenaddress" 
@@ -1059,7 +1059,7 @@ func (datastore *DB) GetLastTrades(asset dia.Asset, exchange string, timestamp t
 		AND estimatedUSDPrice>0 
 		ORDER BY DESC LIMIT %d
 		`
-		q = fmt.Sprintf(queryString, influxDbTradesTable, timestamp.UnixNano(), timestamp.UnixNano(), exchange, maxTrades)
+		q = fmt.Sprintf(queryString, influxDbTradesTable, timestamp.UnixNano(), timestamp.UnixNano(), escapeInfluxString(exchange), maxTrades)
 	} else {
 		queryString = `
 		SELECT estimatedUSDPrice,"exchange",foreignTradeID,"pair",price,"symbol",volume,"verified","basetokenblockchain","basetokenaddress" 
@@ -1072,7 +1072,7 @@ func (datastore *DB) GetLastTrades(asset dia.Asset, exchange string, timestamp t
 		AND estimatedUSDPrice>0 
 		ORDER BY DESC LIMIT %d
 		`
-		q = fmt.Sprintf(queryString, influxDbTradesTable, timestamp.UnixNano(), timestamp.UnixNano(), exchange, asset.Address, asset.Blockchain, maxTrades)
+		q = fmt.Sprintf(queryString, influxDbTradesTable, timestamp.UnixNano(), timestamp.UnixNano(), escapeInfluxString(exchange), escapeInfluxString(asset.Address), escapeInfluxString(asset.Blockchain), maxTrades)
 	}
 
 	res, err := queryInfluxDB(datastore.influxClient, q)
@@ -1116,7 +1116,7 @@ func (datastore *DB) GetNumTrades(exchange string, address string, blockchain st
 	AND quotetokenaddress='%s' AND quotetokenblockchain='%s' 
 	AND time > %d AND time<= %d
 	`
-		q = fmt.Sprintf(queryString, influxDbTradesTable, exchange, address, blockchain, starttime.UnixNano(), endtime.UnixNano())
+		q = fmt.Sprintf(queryString, influxDbTradesTable, escapeInfluxString(exchange), escapeInfluxString(address), escapeInfluxString(blockchain), starttime.UnixNano(), endtime.UnixNano())
 	} else {
 		queryString := `
 	SELECT COUNT(*) 
@@ -1124,7 +1124,7 @@ func (datastore *DB) GetNumTrades(exchange string, address string, blockchain st
 	WHERE exchange='%s' 
 	AND time > %d AND time<= %d
 	`
-		q = fmt.Sprintf(queryString, influxDbTradesTable, exchange, starttime.UnixNano(), endtime.UnixNano())
+		q = fmt.Sprintf(queryString, influxDbTradesTable, escapeInfluxString(exchange), starttime.UnixNano(), endtime.UnixNano())
 	}
 
 	res, err := queryInfluxDB(datastore.influxClient, q)
@@ -1156,6 +1156,9 @@ func (datastore *DB) GetNumTradesSeries(
 	endtime time.Time,
 	grouping string,
 ) (numTrades []int64, err error) {
+	if !influxDurationRegex.MatchString(grouping) {
+		return numTrades, errors.New("invalid grouping")
+	}
 	var query string
 	selectQuery := "SELECT COUNT(price) FROM %s "
 	midQuery := "WHERE quotetokenaddress='%s' AND quotetokenblockchain='%s' AND time<=%d AND time>%d "
@@ -1164,18 +1167,18 @@ func (datastore *DB) GetNumTradesSeries(
 	if exchange != "" {
 		query = fmt.Sprintf(selectQuery+midQuery+exchangeQuery+endQuery,
 			influxDbTradesTable,
-			exchange,
-			asset.Address,
-			asset.Blockchain,
+			escapeInfluxString(asset.Address),
+			escapeInfluxString(asset.Blockchain),
 			endtime.UnixNano(),
 			starttime.UnixNano(),
+			escapeInfluxString(exchange),
 			grouping,
 		)
 	} else {
 		query = fmt.Sprintf(selectQuery+midQuery+endQuery,
 			influxDbTradesTable,
-			asset.Address,
-			asset.Blockchain,
+			escapeInfluxString(asset.Address),
+			escapeInfluxString(asset.Blockchain),
 			endtime.UnixNano(),
 			starttime.UnixNano(),
 			grouping,
