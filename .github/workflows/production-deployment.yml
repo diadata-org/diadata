@@ -290,18 +290,16 @@ jobs:
           esac
 
           aws_version_tag="${ECR_REGISTRY}/${ecr_repo}:${version}"
-          aws_latest_tag="${ECR_REGISTRY}/${ecr_repo}:latest"
 
           echo "Building and pushing Docker image:"
           echo "  Service: $service_name"
           echo "  Version: $version"
           echo "  Dockerfile: $dockerfile"
-          echo "  Tags: ${aws_version_tag}, ${aws_latest_tag}"
+          echo "  Tag: ${aws_version_tag}"
 
           docker build \
             -f "$dockerfile" \
             -t "${aws_version_tag}" \
-            -t "${aws_latest_tag}" \
             --build-arg SERVICE_NAME="$service_name_lower" \
             --build-arg VERSION="$version" \
             .
@@ -309,11 +307,9 @@ jobs:
           # Push to AWS ECR
           echo "Pushing images to AWS ECR..."
           docker push ${aws_version_tag}
-          docker push ${aws_latest_tag}
 
           echo "Successfully pushed to AWS ECR:"
           echo "  - ${aws_version_tag}"
-          echo "  - ${aws_latest_tag}"
 
   update-aws-values:
     name: "Update aws-cluster-backend for ${{ matrix.service.name }}"
