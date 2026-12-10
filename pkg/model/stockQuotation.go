@@ -44,7 +44,7 @@ func (db *DB) GetStockQuotation(source string, symbol string, timeInit time.Time
 	unixtimeFinal := timeFinal.UnixNano()
 
 	query := "SELECT priceAsk,priceBid,sizeAsk,sizeBid,source,\"isin\",\"name\" FROM %s WHERE source='%s' and \"symbol\"='%s' and time>%d and time<=%d order by time desc"
-	q := fmt.Sprintf(query, influxDbStockQuotationsTable, source, symbol, unixtimeInit, unixtimeFinal)
+	q := fmt.Sprintf(query, influxDbStockQuotationsTable, escapeInfluxString(source), escapeInfluxString(symbol), unixtimeInit, unixtimeFinal)
 	res, err := queryInfluxDB(db.influxClient, q)
 	if err != nil {
 		fmt.Println("Error querying influx")

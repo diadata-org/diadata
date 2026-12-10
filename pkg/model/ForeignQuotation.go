@@ -46,8 +46,8 @@ func (datastore *DB) GetForeignQuotationInflux(symbol, source string, timestamp 
 	q := fmt.Sprintf(
 		"SELECT price,priceYesterday,volumeYesterdayUSD,\"name\" FROM %s WHERE source='%s' and \"symbol\"='%s' and time<%d order by time desc limit 1",
 		influxDbForeignQuotationTable,
-		source,
-		symbol,
+		escapeInfluxString(source),
+		escapeInfluxString(symbol),
 		unixtime,
 	)
 	res, err := queryInfluxDB(datastore.influxClient, q)
@@ -101,7 +101,7 @@ func (datastore *DB) GetForeignPriceYesterday(symbol, source string) (float64, e
 	unixtimeInit := strconv.Itoa(timeInit) + "000000000"
 
 	// Make corresponding influx query
-	q := fmt.Sprintf("SELECT price FROM %s WHERE source='%s' and symbol='%s' and time>%s and time<%s", influxDbForeignQuotationTable, source, symbol, unixtimeInit, unixtimeFinal)
+	q := fmt.Sprintf("SELECT price FROM %s WHERE source='%s' and symbol='%s' and time>%s and time<%s", influxDbForeignQuotationTable, escapeInfluxString(source), escapeInfluxString(symbol), unixtimeInit, unixtimeFinal)
 	res, err := queryInfluxDB(datastore.influxClient, q)
 	if err != nil {
 		fmt.Println("Error querying influx")
@@ -133,7 +133,7 @@ func (datastore *DB) GetForeignPriceYesterday(symbol, source string) (float64, e
 // GetForeignSymbolsInflux returns a list with all symbols available for quotation from @source.
 func (datastore *DB) GetForeignSymbolsInflux(source string) (symbols []string, err error) {
 
-	q := fmt.Sprintf("SELECT symbol,source FROM %s WHERE time>now()-7d and source='%s'", influxDbForeignQuotationTable, source)
+	q := fmt.Sprintf("SELECT symbol,source FROM %s WHERE time>now()-7d and source='%s'", influxDbForeignQuotationTable, escapeInfluxString(source))
 	res, err := queryInfluxDB(datastore.influxClient, q)
 	if err != nil {
 		fmt.Println("Error querying influx")
