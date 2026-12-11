@@ -147,8 +147,8 @@ func (datastore *DB) GetAssetQuotation(asset dia.Asset, starttime time.Time, end
 	quotation := AssetQuotation{}
 	q := fmt.Sprintf(`SELECT price FROM %s WHERE address='%s' AND blockchain='%s' AND time>%d AND time<=%d ORDER BY DESC LIMIT 1`,
 		influxDBAssetQuotationsTable,
-		asset.Address,
-		asset.Blockchain,
+		escapeInfluxString(asset.Address),
+		escapeInfluxString(asset.Blockchain),
 		starttime.UnixNano(),
 		endtime.UnixNano(),
 	)
@@ -187,8 +187,8 @@ func (datastore *DB) GetAssetQuotations(asset dia.Asset, starttime time.Time, en
 	q := fmt.Sprintf(
 		"SELECT price FROM %s WHERE address='%s' AND blockchain='%s' AND time>%d AND time<=%d ORDER BY DESC",
 		influxDBAssetQuotationsTable,
-		asset.Address,
-		asset.Blockchain,
+		escapeInfluxString(asset.Address),
+		escapeInfluxString(asset.Blockchain),
 		starttime.UnixNano(),
 		endtime.UnixNano(),
 	)
@@ -307,8 +307,8 @@ func (datastore *DB) GetOldestQuotation(asset dia.Asset) (quotation AssetQuotati
 	q := fmt.Sprintf(`
 	SELECT price FROM %s WHERE address='%s' AND blockchain='%s' ORDER BY ASC LIMIT 1`,
 		influxDBAssetQuotationsTable,
-		asset.Address,
-		asset.Blockchain,
+		escapeInfluxString(asset.Address),
+		escapeInfluxString(asset.Blockchain),
 	)
 	res, err := queryInfluxDB(datastore.influxClient, q)
 	if err != nil {

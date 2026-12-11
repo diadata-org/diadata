@@ -36,7 +36,7 @@ func (datastore *DB) GetActiveExchangesAndPairs(
 	GROUP BY "exchange","pair","basetokenaddress","basetokenblockchain"
 	`
 
-	q := fmt.Sprintf(query, influxDbTradesTable, starttime.UnixNano(), endtime.UnixNano(), address, blockchain)
+	q := fmt.Sprintf(query, influxDbTradesTable, starttime.UnixNano(), endtime.UnixNano(), escapeInfluxString(address), escapeInfluxString(blockchain))
 	res, err := queryInfluxDB(datastore.influxClient, q)
 	if err != nil {
 		return exchangepairmap, pairCountTradesMap, err
