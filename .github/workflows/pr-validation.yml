@@ -64,6 +64,13 @@ jobs:
               echo "Warning: Could not extract version from $file"
               continue
             fi
+
+            # These values end up inside run: scripts of later jobs, so only accept
+            # plain paths, names and versions
+            if ! [[ "$service_dir" =~ ^cmd/[A-Za-z0-9_./-]+$ && "$service_name" =~ ^[A-Za-z0-9_.-]+$ && "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+              echo "::error::Unexpected service path or version in $file"
+              exit 1
+            fi
             
             if [ "$first" = true ]; then
               first=false
