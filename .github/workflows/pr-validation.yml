@@ -80,8 +80,8 @@ jobs:
           if [ "$services" = "[]" ]; then
             echo "has-changes=false" >> $GITHUB_OUTPUT
             echo "services=[]" >> $GITHUB_OUTPUT
-            echo "No releasable services found"
-            exit 0
+            echo "No releasable services found" >> $GITHUB_OUTPUT
+            exit 1
           fi
           
           echo "services=$services" >> $GITHUB_OUTPUT
