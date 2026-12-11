@@ -62,8 +62,8 @@ jobs:
             fi
             
             if [ -z "$version" ]; then
-              echo "Warning: Could not extract version from $file"
-              continue
+              echo "::error:: Could not extract version from $file"
+              exit 1
             fi
             
             if [ "$first" = true ]; then
@@ -80,7 +80,7 @@ jobs:
           if [ "$services" = "[]" ]; then
             echo "has-changes=false" >> $GITHUB_OUTPUT
             echo "services=[]" >> $GITHUB_OUTPUT
-            echo "No releasable services found" >> $GITHUB_OUTPUT
+            echo "::error::No releasable services found"
             exit 1
           fi
           
