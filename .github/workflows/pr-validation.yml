@@ -31,7 +31,8 @@ jobs:
         id: detect
         run: |
           # Get changed go.mod files in cmd directory
-          changed_files=$(git diff --name-only HEAD~1 HEAD | grep '^cmd/.*/go\.mod$' || true)
+          # Ignore deleted go.mod files (removed services have nothing to release/build)
+          changed_files=$(git diff --name-only --diff-filter=d HEAD~1 HEAD | grep '^cmd/.*/go\.mod$' || true)
           
           if [ -z "$changed_files" ]; then
             echo "has-changes=false" >> $GITHUB_OUTPUT
@@ -75,6 +76,13 @@ jobs:
           done
           
           services="$services]"
+
+          if [ "$services" = "[]" ]; then
+            echo "has-changes=false" >> $GITHUB_OUTPUT
+            echo "services=[]" >> $GITHUB_OUTPUT
+            echo "No releasable services found"
+            exit 0
+          fi
           
           echo "services=$services" >> $GITHUB_OUTPUT
           echo "Detected services: $services"
