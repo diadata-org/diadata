@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/diadata-org/diadata/pkg/dia"
 	"github.com/diadata-org/diadata/pkg/dia/helpers/gqlclient"
@@ -2348,7 +2349,7 @@ func validateInputParams(c *gin.Context) bool {
 }
 
 func containsSpecialChars(s string) bool {
-	return strings.ContainsAny(s, "!@#$%^&*()'\"|{}[];><?/`~,")
+	return strings.ContainsAny(s, "!@#$%^&*()'\"|{}[];><?/`~,\\") || strings.IndexFunc(s, unicode.IsControl) >= 0
 }
 
 // Returns the EIP55 compliant address in case @blockchain has an Ethereum ChainID.

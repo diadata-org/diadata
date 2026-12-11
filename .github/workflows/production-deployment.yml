@@ -298,18 +298,16 @@ jobs:
           esac
 
           aws_version_tag="${ECR_REGISTRY}/${ecr_repo}:${version}"
-          aws_latest_tag="${ECR_REGISTRY}/${ecr_repo}:latest"
 
           echo "Building and pushing Docker image:"
           echo "  Service: $service_name"
           echo "  Version: $version"
           echo "  Dockerfile: $dockerfile"
-          echo "  Tags: ${aws_version_tag}, ${aws_latest_tag}"
+          echo "  Tag: ${aws_version_tag}"
 
           docker build \
             -f "$dockerfile" \
             -t "${aws_version_tag}" \
-            -t "${aws_latest_tag}" \
             --build-arg SERVICE_NAME="$service_name_lower" \
             --build-arg VERSION="$version" \
             .
@@ -317,11 +315,9 @@ jobs:
           # Push to AWS ECR
           echo "Pushing images to AWS ECR..."
           docker push ${aws_version_tag}
-          docker push ${aws_latest_tag}
 
           echo "Successfully pushed to AWS ECR:"
           echo "  - ${aws_version_tag}"
-          echo "  - ${aws_latest_tag}"
 
   update-aws-values:
     name: "Update aws-cluster-backend for ${{ matrix.service.name }}"
@@ -344,6 +340,7 @@ jobs:
           owner: diadata-org
           repositories: aws-cluster-backend
           permission-contents: write
+          permission-pull-requests: write
 
       - name: Checkout aws-cluster-backend
         uses: actions/checkout@v4
@@ -456,12 +453,16 @@ jobs:
             echo "No helm charts found to update. Image pushed to ECR only."
           fi
 
-      - name: Commit and push changes
+      - name: Open pull request with changes
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
           cd aws-cluster-backend
 
           service_name="${{ matrix.service.name }}"
           version="${{ matrix.service.version }}"
+          service_name_lower=$(echo "$service_name" | tr '[:upper:]' '[:lower:]')
+          branch="release/${service_name_lower}-${version}"
 
           git config user.name "DIA Bot"
           git config user.email "infrastructure@diadata.org"
@@ -472,11 +473,21 @@ jobs:
             exit 0
           fi
 
+          # main only accepts changes through pull requests
+          git checkout -b "$branch"
           git add helmcharts/
           git commit -m "Update ${service_name} to ${version}"
-          git push origin main
+          git push --force origin "$branch"
 
-          echo "Successfully pushed helm values update to aws-cluster-backend"
+          if gh pr view "$branch" --repo diadata-org/aws-cluster-backend >/dev/null 2>&1; then
+            echo "Pull request for $branch already exists"
+          else
+            gh pr create --repo diadata-org/aws-cluster-backend --base main --head "$branch" \
+              --title "Update ${service_name} to ${version}" \
+              --body "Automated image update from diadata release ${version}."
+          fi
+
+          echo "Opened pull request for helm values update in aws-cluster-backend"
 
   deployment-summary:
     needs: [detect-service-changes, verify_release, build-and-deploy, update-aws-values]

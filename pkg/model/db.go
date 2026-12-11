@@ -338,7 +338,7 @@ func (datastore *DB) SetVWAPFirefly(foreignName string, value float64, timestamp
 func (datastore *DB) GetVWAPFirefly(foreignName string, starttime time.Time, endtime time.Time) (values []float64, timestamps []time.Time, err error) {
 
 	influxQuery := "SELECT value FROM %s WHERE time > %d AND time <= %d AND foreignName = '%s' ORDER BY DESC"
-	q := fmt.Sprintf(influxQuery, influxDbVwapFireflyTable, starttime.UnixNano(), endtime.UnixNano(), foreignName)
+	q := fmt.Sprintf(influxQuery, influxDbVwapFireflyTable, starttime.UnixNano(), endtime.UnixNano(), escapeInfluxString(foreignName))
 	res, err := queryInfluxDB(datastore.influxClient, q)
 	if err != nil {
 		return
