@@ -5,9 +5,7 @@ import (
 	"strings"
 	"time"
 
-	jwt "github.com/appleboy/gin-jwt/v2"
 	cacheTime "github.com/diadata-org/diadata/pkg/constants"
-	"github.com/diadata-org/diadata/pkg/dia"
 	"github.com/diadata-org/diadata/pkg/dia/helpers/kafkaHelper"
 	"github.com/diadata-org/diadata/pkg/http/restServer/diaApi"
 	"github.com/diadata-org/diadata/pkg/http/restServer/kafkaApi"
@@ -74,98 +72,9 @@ func main() {
 	r.Use(gin.Logger())
 	r.Use(gin.Recovery())
 
-	config := dia.GetConfigApi()
-
 	urlFolderPrefix := utils.Getenv("URL_FOLDER_PREFIX", "/")
 	if !strings.HasPrefix(urlFolderPrefix, "/") {
 		urlFolderPrefix = "/" + urlFolderPrefix
-	}
-
-	// the jwt middleware
-	authMiddleware, err := jwt.New(&jwt.GinJWTMiddleware{
-		Realm:       "party zone",
-		Key:         []byte(config.SecretKey), // TOFIX: this secret key should be different from the accepted apikey and secret key downstairs
-		MaxRefresh:  time.Hour,
-		IdentityKey: identityKey,
-		PayloadFunc: func(data interface{}) jwt.MapClaims {
-			if v, ok := data.(*User); ok {
-				return jwt.MapClaims{
-					identityKey: v.UserName,
-				}
-			}
-			return jwt.MapClaims{}
-		},
-		IdentityHandler: func(c *gin.Context) interface{} {
-			claims := jwt.ExtractClaims(c)
-			return &User{
-				UserName: claims["id"].(string),
-			}
-		},
-		Authenticator: func(c *gin.Context) (interface{}, error) {
-			var loginVals login
-			if err := c.ShouldBind(&loginVals); err != nil {
-				return "", jwt.ErrMissingLoginValues
-			}
-			userID := loginVals.Username
-			password := loginVals.Password
-
-			if userID == utils.Getenv("HTTP_BASIC_AUTH_USER", config.ApiKey) &&
-				password == utils.Getenv("HTTP_BASIC_AUTH_PASSWD", config.SecretKey) { // Temporary: only 1 valid key so far.
-				return &User{
-					UserName:  userID,
-					LastName:  "Bo-Yi",
-					FirstName: "Wu",
-				}, nil
-			}
-
-			log.Warning("Authenticator ErrFailedAuthentication")
-			return nil, jwt.ErrFailedAuthentication
-		},
-		Authorizator: func(data interface{}, c *gin.Context) bool {
-			if v, ok := data.(*User); ok && v.UserName == config.ApiKey {
-				return true
-			}
-			log.Warning("Authorizator rejected")
-			return false
-		},
-		Unauthorized: func(c *gin.Context, code int, message string) {
-			c.JSON(code, gin.H{
-				"code":    code,
-				"message": message,
-			})
-		},
-		// TokenLookup is a string in the form of "<source>:<name>" that is used
-		// to extract token from the request.
-		// Optional. Default value "header:Authorization".
-		// Possible values:
-		// - "header:<name>"
-		// - "query:<name>"
-		// - "cookie:<name>"
-		TokenLookup: "header: Authorization, query: token, cookie: jwt",
-		// TokenLookup: "query:token",
-		// TokenLookup: "cookie:token",
-
-		// TokenHeadName is a string in the header. Default value is "Bearer"
-		TokenHeadName: "Bearer",
-
-		// TimeFunc provides the current time. You can override it to use another time value. This is useful for testing or if your server uses a different time zone than your tokens.
-		TimeFunc: time.Now,
-	})
-	if err != nil {
-		log.Error("creating middleware: ", err)
-	}
-
-	auth := r.Group(urlFolderPrefix + "/auth")
-	auth.Use(authMiddleware.MiddlewareFunc())
-	{
-		auth.GET("/refresh_token", authMiddleware.RefreshHandler)
-	}
-
-	kafka := r.Group(urlFolderPrefix + "/kafka")
-	{
-		kafka.GET("/tradesBlock", GetTradesBlock)
-		kafka.GET("/filtersBlock", GetFiltersBlock)
-		kafka.GET("/trades", GetTrades)
 	}
 
 	memoryStore := persistence.NewInMemoryStore(time.Second)
@@ -182,11 +91,6 @@ func main() {
 	signerKey := os.Getenv("SIGNER_KEY")
 	aqs := utils.NewAssetQuotationSigner(signerKey)
 	diaApiEnv := diaApi.NewEnv(store, *relStore, aqs)
-	// diaApiEnv := &diaApi.Env{
-	// 	DataStore: store,
-	// 	RelDB:     *relStore,
-	// 	signer:    aqs,
-	// }
 
 	diaGroup := r.Group(urlFolderPrefix + "/v1")
 	{
@@ -195,11 +99,6 @@ func main() {
 		diaGroup.GET("/assetQuotation/:blockchain/:address", cache.CachePageAtomic(memoryStore, cacheTime.CachingTime20Secs, diaApiEnv.GetAssetQuotation))
 		diaGroup.GET("/lastTradeTime/:exchange/:blockchain/:address", diaApiEnv.GetLastTradeTime)
 		diaGroup.GET("/lastTradesAsset/:blockchain/:address", cache.CachePageAtomic(memoryStore, cacheTime.CachingTimeShort, diaApiEnv.GetLastTradesAsset))
-
-		// Filters endpoints.
-		//diaGroup.GET("/chartPoints/:filter/:exchange/:symbol", cache.CachePageAtomic(memoryStore, cacheTime.CachingTimeShort, diaApiEnv.GetChartPoints))
-		//diaGroup.GET("/assetChartPoints/:filter/:blockchain/:address", cache.CachePageAtomic(memoryStore, cacheTime.CachingTimeShort, diaApiEnv.GetAssetChartPoints))
-		//diaGroup.GET("/chartPointsAllExchanges/:filter/:symbol", cache.CachePageAtomic(memoryStore, cacheTime.CachingTimeShort, diaApiEnv.GetChartPointsAllExchanges))
 
 		// Supply endpoints.
 		diaGroup.GET("/supply/:symbol", cache.CachePageAtomic(memoryStore, cacheTime.CachingTimeShort, diaApiEnv.GetSupply))
@@ -248,11 +147,6 @@ func main() {
 		diaGroup.GET("/rwa/Commodities/:symbol", cache.CachePageAtomic(memoryStore, cacheTime.CachingTimeShort, diaApiEnv.GetTwelvedataCommodityQuotation))
 		diaGroup.GET("/rwa/ETF/:symbol", cache.CachePageAtomic(memoryStore, cacheTime.CachingTimeShort, diaApiEnv.GetTwelvedataETFQuotation))
 
-		// // Endpoints for stocks
-		// dia.GET("/stockSymbols", cache.CachePageAtomic(memoryStore, cacheTime.CachingTimeShort, diaApiEnv.GetStockSymbols))
-		// dia.GET("/stockQuotation/:source/:symbol", cache.CachePageAtomic(memoryStore, cacheTime.CachingTimeShort, diaApiEnv.GetStockQuotation))
-		// dia.GET("/stockQuotation/:source/:symbol/:time", cache.CachePageAtomic(memoryStore, cacheTime.CachingTimeShort, diaApiEnv.GetStockQuotation))
-
 		// Endpoints for foreign sources
 		diaGroup.GET("/foreignQuotation/:source/:symbol", cache.CachePageAtomic(memoryStore, cacheTime.CachingTimeShort, diaApiEnv.GetForeignQuotation))
 		diaGroup.GET("/foreignQuotation/:source/:symbol/:time", cache.CachePageAtomic(memoryStore, cacheTime.CachingTimeShort, diaApiEnv.GetForeignQuotation))
@@ -269,7 +163,6 @@ func main() {
 		diaGroup.GET("/assetUpdates/:blockchain/:address/:deviation/:frequencySeconds", cache.CachePageAtomic(memoryStore, cacheTime.CachingTimeShort, diaApiEnv.GetAssetUpdates))
 
 		// Endpoints for asset list
-		// diaGroup.GET("/assetlist/:query/", cache.CachePageAtomic(memoryStore, cacheTime.CachingTimeShort, diaApiEnv.SearchAssetList))
 		diaGroup.GET("/assetlist/:listname/", cache.CachePageAtomic(memoryStore, cacheTime.CachingTimeShort, diaApiEnv.GetAssetList))
 
 		diaGroup.GET("/assetlist/:listname/:symbol/", cache.CachePageAtomic(memoryStore, cacheTime.CachingTimeShort, diaApiEnv.GetAssetListBySymbol))
