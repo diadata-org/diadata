@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io/ioutil"
 	"log"
@@ -16,16 +15,34 @@ import (
 	diaOracleServiceV2 "github.com/diadata-org/diadata/pkg/dia/scraper/blockchain-scrapers/blockchains/ethereum/diaOracleServiceV2"
 	models "github.com/diadata-org/diadata/pkg/model"
 	"github.com/diadata-org/diadata/pkg/utils"
+	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/accounts/abi/bind"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/ethclient"
-	gql "github.com/machinebox/graphql"
 	"github.com/tidwall/gjson"
 )
 
 var diaBaseUrl string
 var fairPriceStalenessTimeout time.Duration
+
+// diaOracleV3MetaAbi exposes DIAOracleV3Meta's read-only getValueByConfig function,
+// which lets a caller override the window size for a single read without touching
+// contract state.
+var diaOracleV3MetaAbi = `[{"inputs":[{"internalType":"string","name":"key","type":"string"},{"internalType":"uint256","name":"customWindowSize","type":"uint256"},{"internalType":"address","name":"customMethodology","type":"address"},{"internalType":"uint256","name":"customTimeoutSeconds","type":"uint256"},{"internalType":"uint256","name":"customThreshold","type":"uint256"}],"name":"getValueByConfig","outputs":[{"internalType":"uint128","name":"","type":"uint128"},{"internalType":"uint128","name":"","type":"uint128"}],"stateMutability":"view","type":"function"},{"inputs":[],"name":"priceMethodology","outputs":[{"internalType":"address","name":"","type":"address"}],"stateMutability":"view","type":"function"},{"inputs":[],"name":"getTimeoutSeconds","outputs":[{"internalType":"uint256","name":"","type":"uint256"}],"stateMutability":"view","type":"function"},{"inputs":[],"name":"getThreshold","outputs":[{"internalType":"uint256","name":"","type":"uint256"}],"stateMutability":"view","type":"function"}]`
+
+// guardedValWindowSize approximates the old 4-minute GQL lookback window: most
+// oracles here write every 30s, so 8 history entries span ~4 minutes.
+const guardedValWindowSize = 8
+
+// METAVALUE_DECIMALS is DIAOracleV3Meta's fixed-point scale: getValueByConfig
+// returns a uint128 value scaled by 1e18.
+const METAVALUE_DECIMALS = 1e18
+
+var diaOracleV3MetaContract *bind.BoundContract
+var metaMethodology common.Address
+var metaTimeoutSeconds *big.Int
+var metaThreshold *big.Int
 
 func main() {
 	key := utils.Getenv("PRIVATE_KEY", "")
@@ -55,6 +72,8 @@ func main() {
 	if err != nil {
 		log.Fatalf("Failed to parse deviationPermille: %v")
 	}
+	metaAddr := utils.Getenv("DIA_ORACLE_V3_META_ADDR", "0xBd82Fc0067CA5977b86c6EDB579f90DFcFb62D7d")
+	metaRpc := utils.Getenv("DIA_ORACLE_V3_META_RPC", "https://rpc.diadata.org")
 
 	addresses := []string{
 		"0xdAC17F958D2ee523a2206206994597C13D831ec7", //USDT
@@ -69,16 +88,16 @@ func main() {
 		"vASTR",                                      //vASTR
 	}
 	blockchains := []string{
-		"Ethereum", //USDT
-		"Ethereum", //USDC
-		"Ethereum", //ETH
-		"Ethereum", //WBTC
-		"Astar", //ASTR
-		"Ethereum", //DAI
+		"Ethereum",          //USDT
+		"Ethereum",          //USDC
+		"Ethereum",          //ETH
+		"Ethereum",          //WBTC
+		"Astar",             //ASTR
+		"Ethereum",          //DAI
 		"BinanceSmartChain", //BNB
-		"Polkadot", //DOT
-		"Bifrost", //vDOT
-		"Bifrost", //vASTR
+		"Polkadot",          //DOT
+		"Bifrost",           //vDOT
+		"Bifrost",           //vASTR
 	}
 	cgNames := []string{
 		"tether",
@@ -91,6 +110,18 @@ func main() {
 		"polkadot",
 		"voucher-dot",
 		"bifrost-voucher-astr",
+	}
+	symbols := []string{
+		"USDT",
+		"USDC",
+		"ETH",
+		"WBTC",
+		"ASTR",
+		"DAI",
+		"BNB",
+		"DOT",
+		"vDOT",
+		"vASTR",
 	}
 	oldPrices := make(map[int]float64)
 
@@ -114,33 +145,48 @@ func main() {
 		log.Fatalf("Failed to Deploy or Bind contract: %v", err)
 	}
 
+	metaConn, err := ethclient.Dial(metaRpc)
+	if err != nil {
+		log.Fatalf("Failed to connect to the DIAOracleV3Meta Ethereum client: %v", err)
+	}
+	parsedMetaAbi, err := abi.JSON(strings.NewReader(diaOracleV3MetaAbi))
+	if err != nil {
+		log.Fatalf("Failed to parse diaOracleV3MetaAbi: %v", err)
+	}
+	diaOracleV3MetaContract = bind.NewBoundContract(common.HexToAddress(metaAddr), parsedMetaAbi, metaConn, nil, nil)
+
+	// Fetch the Meta contract's currently configured methodology/timeout/threshold
+	// so getValueByConfig can be called with everything unchanged except windowSize.
+	err = loadMetaConfig()
+	if err != nil {
+		log.Fatalf("Failed to load DIAOracleV3Meta config: %v", err)
+	}
+
 	ticker := time.NewTicker(time.Duration(frequencySeconds) * time.Second)
 	/*
 	 * Update Oracle periodically with top coins
 	 */
 	go func() {
-		for {
-			select {
-			case <-ticker.C:
-				for i, address := range addresses {
-					blockchain := blockchains[i]
-					oldPrice := oldPrices[i]
-					coingeckoName := cgNames[i]
-					log.Println("old price", oldPrice)
-					oldPrice, err = periodicOracleUpdateHelper(oldPrice, deviationPermille, auth, contract, conn, blockchain, address, chainId, coingeckoName, coingeckoApiKey)
-					oldPrices[i] = oldPrice
-					if err != nil {
-						log.Println(err)
-					}
-					time.Sleep(time.Duration(sleepSeconds) * time.Second)
+		for range ticker.C {
+			for i, address := range addresses {
+				blockchain := blockchains[i]
+				oldPrice := oldPrices[i]
+				coingeckoName := cgNames[i]
+				symbol := symbols[i]
+				log.Println("old price", oldPrice)
+				oldPrice, err = periodicOracleUpdateHelper(oldPrice, deviationPermille, auth, contract, conn, blockchain, address, symbol, chainId, coingeckoName, coingeckoApiKey)
+				oldPrices[i] = oldPrice
+				if err != nil {
+					log.Println(err)
 				}
+				time.Sleep(time.Duration(sleepSeconds) * time.Second)
 			}
 		}
 	}()
 	select {}
 }
 
-func periodicOracleUpdateHelper(oldPrice float64, deviationPermille int, auth *bind.TransactOpts, contract *diaOracleServiceV2.DIAOracleV2, conn *ethclient.Client, blockchain string, address string, chainId int64, coingeckoName, coingeckoApiKey string) (float64, error) {
+func periodicOracleUpdateHelper(oldPrice float64, deviationPermille int, auth *bind.TransactOpts, contract *diaOracleServiceV2.DIAOracleV2, conn *ethclient.Client, blockchain string, address string, symbol string, chainId int64, coingeckoName, coingeckoApiKey string) (float64, error) {
 
 	// Empty quotation for our request
 	var rawQ *models.Quotation
@@ -156,40 +202,24 @@ func periodicOracleUpdateHelper(oldPrice float64, deviationPermille int, auth *b
 		rawQ.Price = fairPrice
 		rawQ.Symbol = address
 	} else {
-	// Get quotation for token and update Oracle
-		rawQ, err = getAssetQuotationFromDia(blockchain, address)
+		// Get price from DIAOracleV3Meta and update Oracle
+		metaPrice, err := getMetaValue(symbol)
 		if err != nil {
-			log.Fatalf("Failed to retrieve %s quotation data from DIA: %v", address, err)
+			log.Fatalf("Failed to retrieve %s meta value: %v", symbol, err)
 			return oldPrice, err
 		}
+		rawQ.Price = metaPrice
+		rawQ.Symbol = symbol
 	}
 	rawQ.Name = rawQ.Symbol
-
-	// Special case Polygon: Use old symbol MATIC
-	if rawQ.Symbol == "POL" {
-		rawQ.Name = "MATIC"
-		rawQ.Symbol= "MATIC"
-	}
 
 	// Check for deviation
 	newPrice := rawQ.Price
 
-	// stablecoin gql DAI and USDC
-	if address == "0x6B175474E89094C44Da98b954EedeAC495271d0F" || address == "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48" {
-		log.Printf("Entered graphql mode")
-		rawPrice, _, err := getGraphqlAssetQuotationFromDia(blockchain, address, 120)
-		if err != nil {
-			log.Fatalf("Failed to retrieve %s quotation data from DIA: %v", address, err)
-			return oldPrice, err
-		}
-		newPrice = rawPrice
-	}
-
-
 	if (newPrice > (oldPrice * (1 + float64(deviationPermille)/1000))) || (newPrice < (oldPrice * (1 - float64(deviationPermille)/1000))) {
 		log.Println("Entering deviation based update zone")
 		rawQ.Price = newPrice
-		
+
 		// only perform CG check for asset that is not AUSD
 		// For vDOT and vASTR do the "deviation from previous update" check
 		if address != "Token:AUSD" && address != "vDOT" && address != "vASTR" {
@@ -202,17 +232,17 @@ func periodicOracleUpdateHelper(oldPrice float64, deviationPermille int, auth *b
 				log.Printf("Error! Coingecko API returned price 0.0.")
 				return oldPrice, nil
 			}
-			if (math.Abs(cgPrice - rawQ.Price) / cgPrice) > 0.2 {
+			if (math.Abs(cgPrice-rawQ.Price) / cgPrice) > 0.2 {
 				// Error case, stop transaction from happening
 				log.Printf("Error! Price %f for asset %s-%s out of coingecko range %f.", rawQ.Price, blockchain, address, cgPrice)
 				return oldPrice, nil
 			}
 			log.Printf("Price %f for asset %s-%s in coingecko range %f.", rawQ.Price, blockchain, address, cgPrice)
-	  } else if oldPrice != 0.0 && (address == "vDOT" || address == "vASTR") {
-	  	// Check if newPrice is >= 20% away from oldPrice
-	  	if (newPrice > oldPrice * 1.2 || newPrice < oldPrice * 0.8) {
-	  		// Get coingecko price of the asset and use this to update the oracle
-	  		log.Printf("Error! Asset %s was out of previous deviation check, using Coingecko price for the update", address)
+		} else if oldPrice != 0.0 && (address == "vDOT" || address == "vASTR") {
+			// Check if newPrice is >= 20% away from oldPrice
+			if newPrice > oldPrice*1.2 || newPrice < oldPrice*0.8 {
+				// Get coingecko price of the asset and use this to update the oracle
+				log.Printf("Error! Asset %s was out of previous deviation check, using Coingecko price for the update", address)
 				cgPrice, err := getCoingeckoPrice(coingeckoName, coingeckoApiKey)
 				if err != nil {
 					return oldPrice, err
@@ -224,7 +254,7 @@ func periodicOracleUpdateHelper(oldPrice float64, deviationPermille int, auth *b
 				rawQ.Price = cgPrice
 			}
 		}
-		
+
 		err = updateQuotation(rawQ, auth, contract, conn, chainId)
 		if err != nil {
 			log.Fatalf("Failed to update DIA Oracle: %v", err)
@@ -314,69 +344,6 @@ func updateOracle(
 	return nil
 }
 
-func getAssetQuotationFromDia(blockchain, address string) (*models.Quotation, error) {
-	response, err := http.Get(diaBaseUrl + "/v1/assetQuotation/" + blockchain + "/" + address)
-	if err != nil {
-		return nil, err
-	}
-
-	defer response.Body.Close()
-	if 200 != response.StatusCode {
-		return nil, fmt.Errorf("Error on dia api with return code %d", response.StatusCode)
-	}
-	contents, err := ioutil.ReadAll(response.Body)
-	if err != nil {
-		return nil, err
-	}
-	var quotation models.Quotation
-	err = quotation.UnmarshalBinary(contents)
-	if err != nil {
-		return nil, err
-	}
-	return &quotation, nil
-}
-
-func getGraphqlAssetQuotationFromDia(blockchain, address string, blockDuration int) (float64, string, error) {
-	currentTime := time.Now()
-	starttime := currentTime.Add(time.Duration(-blockDuration * 2) * time.Second)
-	type Response struct {
-		GetChart []struct {
-			Name   string    `json:"Name"`
-			Symbol string    `json:"Symbol"`
-			Time   time.Time `json:"Time"`
-			Value  float64   `json:"Value"`
-		} `json:"GetChart"`
-	}
-	client := gql.NewClient(diaBaseUrl + "/graphql/query")
-	req := gql.NewRequest(`
-    query  {
-		 GetChart(
-		 	filter: "mair", 
-			Symbol:"Asset",
-			BlockDurationSeconds: ` + strconv.Itoa(blockDuration) + `, 
-			BlockShiftSeconds: ` + strconv.Itoa(blockDuration) + `,
-			StartTime: ` + strconv.FormatInt(starttime.Unix(), 10) + `, 
-			EndTime: ` + strconv.FormatInt(currentTime.Unix(), 10) + `, 
-			Address: "` + address + `", 
-			BlockChain: "` + blockchain + `") {
-				Name
-				Symbol
-				Time
-				Value
-	  	}
-		}`)
-
-	ctx := context.Background()
-	var r Response
-	if err := client.Run(ctx, req, &r); err != nil {
-		return 0.0, "", err
-	}
-	if len(r.GetChart) == 0 {
-		return 0.0, "", errors.New("no results")
-	}
-	return r.GetChart[len(r.GetChart)-1].Value, r.GetChart[len(r.GetChart)-1].Symbol, nil
-}
-
 func getGasSuggestion(chainId int64) (*big.Int, error) {
 	chainName := "shiden"
 	if chainId == 592 {
@@ -395,11 +362,50 @@ func getGasSuggestion(chainId int64) (*big.Int, error) {
 	if err != nil {
 		return nil, err
 	}
-	
+
 	gasSuggestion := gjson.Get(string(contents), "data.fast")
 	retval := big.NewInt(gasSuggestion.Int())
 
 	return retval, nil
+}
+
+// loadMetaConfig reads DIAOracleV3Meta's currently configured methodology,
+// timeout, and threshold, so getValueByConfig can reuse them unchanged and only
+// override windowSize.
+func loadMetaConfig() error {
+	var methodologyResult []interface{}
+	if err := diaOracleV3MetaContract.Call(&bind.CallOpts{}, &methodologyResult, "priceMethodology"); err != nil {
+		return err
+	}
+	metaMethodology = methodologyResult[0].(common.Address)
+
+	var timeoutResult []interface{}
+	if err := diaOracleV3MetaContract.Call(&bind.CallOpts{}, &timeoutResult, "getTimeoutSeconds"); err != nil {
+		return err
+	}
+	metaTimeoutSeconds = timeoutResult[0].(*big.Int)
+
+	var thresholdResult []interface{}
+	if err := diaOracleV3MetaContract.Call(&bind.CallOpts{}, &thresholdResult, "getThreshold"); err != nil {
+		return err
+	}
+	metaThreshold = thresholdResult[0].(*big.Int)
+
+	return nil
+}
+
+// getMetaValue reads symbol+"/USD" from DIAOracleV3Meta with a widened window
+// size (~4 minutes of history, see guardedValWindowSize), approximating the
+// lookback window the old GQL query used.
+func getMetaValue(symbol string) (float64, error) {
+	var result []interface{}
+	err := diaOracleV3MetaContract.Call(&bind.CallOpts{}, &result, "getValueByConfig", symbol+"/USD", big.NewInt(guardedValWindowSize), metaMethodology, metaTimeoutSeconds, metaThreshold)
+	if err != nil {
+		return 0.0, err
+	}
+	value := result[0].(*big.Int)
+	price, _ := new(big.Float).Quo(new(big.Float).SetInt(value), big.NewFloat(METAVALUE_DECIMALS)).Float64()
+	return price, nil
 }
 
 func getCoingeckoPrice(assetName, coingeckoApiKey string) (float64, error) {
@@ -408,7 +414,7 @@ func getCoingeckoPrice(assetName, coingeckoApiKey string) (float64, error) {
 	if err != nil {
 		return 0.0, err
 	}
-	
+
 	defer response.Body.Close()
 	if 200 != response.StatusCode {
 		return 0.0, fmt.Errorf("Error on coingecko API call with return code %d", response.StatusCode)
@@ -418,7 +424,7 @@ func getCoingeckoPrice(assetName, coingeckoApiKey string) (float64, error) {
 	if err != nil {
 		return 0.0, err
 	}
-	price := gjson.Get(string(contents), assetName + ".usd").Float()
+	price := gjson.Get(string(contents), assetName+".usd").Float()
 	return price, nil
 }
 
