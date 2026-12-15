@@ -68,12 +68,12 @@ const allowedTokens = [
     source: "bifrost",
     issuer: "Bifrost",
   },
-  {
-    vtoken: "vBNC",
-    token: "BNC",
-    source: "bifrost",
-    issuer: "Bifrost",
-  },
+  // {
+  //   vtoken: "vBNC",
+  //   token: "BNC",
+  //   source: "bifrost",
+  //   issuer: "Bifrost",
+  // },
   {
     vtoken: "vGLMR",
     token: "GLMR",
@@ -92,12 +92,12 @@ const allowedTokens = [
     source: "bifrost",
     issuer: "Bifrost",
   },
-  {
-    vtoken: "IBTC",
-    token: "BTC",
-    source: "interlay",
-    issuer: "Interlay",
-  },
+  // {
+  //   vtoken: "IBTC",
+  //   token: "BTC",
+  //   source: "interlay",
+  //   issuer: "Interlay",
+  // },
   {
     vtoken: "vKSM",
     token: "KSM",
@@ -135,12 +135,12 @@ const allowedTokens = [
   //   issuer: "Coinbase",
 
   // },
-  {
-    vtoken: "KBTC",
-    token: "BTC",
-    source: "interlay",
-    issuer: "Interlay",
-  },
+  // {
+  //   vtoken: "KBTC",
+  //   token: "BTC",
+  //   source: "interlay",
+  //   issuer: "Interlay",
+  // },
 ];
 
 const assetQuotationKeys = {
@@ -155,7 +155,7 @@ const assetQuotationKeys = {
   ETH: { blockchain: "Ethereum", address: "0x0000000000000000000000000000000000000000" },
 };
 
-async function getPrice(asset) {
+async function getNexusPrice(asset) {
   var providerurl = process.env.DIADATA_API || "https://api.diadata.org/v1/assetQuotation";
 
   const key = assetQuotationKeys[asset];
@@ -166,6 +166,26 @@ async function getPrice(asset) {
   return quotation.Price;
 }
 
+// Alternate price source: reads the DIA guardian oracle on-chain instead of the HTTP API.
+const GUARDIAN_ADDR = process.env.GUARDIAN_ADDR || "0x0A89E5B491c8be2427A3b5835306541942879F08";
+const GUARDIAN_RPC = process.env.GUARDIAN_RPC || "https://rpc.diadata.org";
+const GUARDIAN_ABI = [
+  "function getGuardedValue(string key, uint256 maxDeviationBips, uint256 maxTimestampAge, uint256 numMinGuardianMatches) view returns (uint128, uint128)",
+];
+
+async function getLuminaPrice(asset) {
+  const ethers = require("ethers");
+  const provider = new ethers.providers.JsonRpcProvider(GUARDIAN_RPC);
+  const guardian = new ethers.Contract(GUARDIAN_ADDR, GUARDIAN_ABI, provider);
+  console.log(`getLuminaPrice: fetching ${asset}/USD from guardian`);
+  const [value] = await guardian.getGuardedValue(asset + "/USD", 0, 0, 0);
+  return Number(value) / 1e18;
+}
+
+async function getPrice(asset) {
+  return getLuminaPrice(asset);
+}
+
 module.exports = {
   collaterlaratio: collaterlaratio,
   tokenkey: tokenkey,
@@ -173,5 +193,7 @@ module.exports = {
   createResponse: createResponse,
   allowedTokens: allowedTokens,
   getPrice: getPrice,
+  getNexusPrice: getNexusPrice,
+  getLuminaPrice: getLuminaPrice,
   pricekey: pricekey,
 };
