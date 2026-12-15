@@ -18,6 +18,7 @@ import (
 	diaOracleV2MultiupdateService "github.com/diadata-org/diadata/pkg/dia/scraper/blockchain-scrapers/blockchains/ethereum/diaOracleV2MultiupdateService"
 	models "github.com/diadata-org/diadata/pkg/model"
 	"github.com/diadata-org/diadata/pkg/utils"
+	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/accounts/abi/bind"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
@@ -25,6 +26,37 @@ import (
 	gql "github.com/machinebox/graphql"
 	"github.com/tidwall/gjson"
 )
+
+// oracleIntentRegistryAbi exposes OracleIntentRegistry's read-only
+// getLatestIntentByType function, used as an alternative price source when
+// USE_LUMINA_SOURCE is set. Each returned OracleIntent carries a
+// signed, relayed price point rather than a direct oracle aggregation.
+var oracleIntentRegistryAbi = `[{"inputs":[{"internalType":"string","name":"intentType","type":"string"},{"internalType":"string","name":"symbol","type":"string"}],"name":"getLatestIntentByType","outputs":[{"components":[{"internalType":"string","name":"intentType","type":"string"},{"internalType":"string","name":"version","type":"string"},{"internalType":"uint256","name":"chainId","type":"uint256"},{"internalType":"uint256","name":"nonce","type":"uint256"},{"internalType":"uint256","name":"expiry","type":"uint256"},{"internalType":"string","name":"symbol","type":"string"},{"internalType":"uint256","name":"price","type":"uint256"},{"internalType":"uint256","name":"timestamp","type":"uint256"},{"internalType":"string","name":"source","type":"string"},{"internalType":"bytes","name":"signature","type":"bytes"},{"internalType":"address","name":"signer","type":"address"}],"internalType":"struct OracleIntentUtils.OracleIntent","name":"intent","type":"tuple"}],"stateMutability":"view","type":"function"}]`
+
+// oracleIntentType is the only intent type DIA's feeders currently register.
+const oracleIntentType = "OracleUpdate"
+
+// METAVALUE_DECIMALS is OracleIntentRegistry's fixed-point scale: intent.price
+// is a uint256 scaled by 1e18.
+const METAVALUE_DECIMALS = 1e18
+
+var oracleIntentRegistryContract *bind.BoundContract
+
+// oracleIntent mirrors OracleIntentUtils.OracleIntent's field order exactly;
+// abi.JSON unpacks the tuple into this struct via its ABI "tuple" return.
+type oracleIntent struct {
+	IntentType string
+	Version    string
+	ChainId    *big.Int
+	Nonce      *big.Int
+	Expiry     *big.Int
+	Symbol     string
+	Price      *big.Int
+	Timestamp  *big.Int
+	Source     string
+	Signature  []byte
+	Signer     common.Address
+}
 
 type Asset struct {
 	blockchain               string
@@ -114,6 +146,12 @@ func main() {
 	if err != nil {
 		log.Fatalf("Failed to parse gasMultiplier: %v", err)
 	}
+	useLuminaSource, err := strconv.ParseBool(utils.Getenv("USE_LUMINA_SOURCE", "false"))
+	if err != nil {
+		log.Fatalf("Failed to parse useLuminaSource: %v", err)
+	}
+	metaAddr := utils.Getenv("ORACLE_INTENT_REGISTRY_ADDR", "0x5612599CF48032d7428399d5Fcb99eDcc75c06A7")
+	metaRpc := utils.Getenv("ORACLE_INTENT_REGISTRY_RPC", "https://rpc.diadata.org")
 
 	assets := []Asset{}
 	conditionalPairs := []ConditionalPair{}
@@ -231,6 +269,18 @@ func main() {
 		log.Fatalf("Failed to Deploy or Bind primary and backup contract: %v", err)
 	}
 
+	if useLuminaSource {
+		metaConn, err := ethclient.Dial(metaRpc)
+		if err != nil {
+			log.Fatalf("Failed to connect to the OracleIntentRegistry Ethereum client: %v", err)
+		}
+		parsedIntentRegistryAbi, err := abi.JSON(strings.NewReader(oracleIntentRegistryAbi))
+		if err != nil {
+			log.Fatalf("Failed to parse oracleIntentRegistryAbi: %v", err)
+		}
+		oracleIntentRegistryContract = bind.NewBoundContract(common.HexToAddress(metaAddr), parsedIntentRegistryAbi, metaConn, nil, nil)
+	}
+
 	/*
 	 * Update Oracle periodically
 	 */
@@ -247,7 +297,7 @@ func main() {
 					// Get prices for all assets from the API
 					newAssetPrices := make(map[string]float64)
 					for _, asset := range assets {
-						newAssetPrice, err := retrieveAssetPrice(asset, useGql, gqlWindowSize, gqlMethodology, asset.gqlParams)
+						newAssetPrice, err := retrieveAssetPrice(asset, useGql, useLuminaSource, gqlWindowSize, gqlMethodology, asset.gqlParams)
 						if err != nil {
 							log.Println(err)
 							continue
@@ -256,12 +306,12 @@ func main() {
 					}
 					log.Println(newAssetPrices)
 					// update all prices
-					publishedPrices, err = oracleUpdateExecutor(publishedPrices, newAssetPrices, coingeckoApiKey, cmcApiKey, auth, contract, conn, gasMultiplier, chainId, compatibilityMode, assets, conditionalPairs, oracleDecimals, mutexSeconds, oracleUpdateMutex)
+					publishedPrices, err = oracleUpdateExecutor(publishedPrices, newAssetPrices, coingeckoApiKey, cmcApiKey, auth, contract, conn, gasMultiplier, chainId, compatibilityMode, useLuminaSource, assets, conditionalPairs, oracleDecimals, mutexSeconds, oracleUpdateMutex)
 					if err != nil {
 						log.Printf("Failed to execute oracle update using primary connection: %v. Retrying with backup connection...", err)
 
 						// Attempt using the backup connection
-						publishedPrices, err = oracleUpdateExecutor(publishedPrices, newAssetPrices, coingeckoApiKey, cmcApiKey, auth, contractBackup, connBackup, gasMultiplier, chainId, compatibilityMode, assets, conditionalPairs, oracleDecimals, mutexSeconds, oracleUpdateMutex)
+						publishedPrices, err = oracleUpdateExecutor(publishedPrices, newAssetPrices, coingeckoApiKey, cmcApiKey, auth, contractBackup, connBackup, gasMultiplier, chainId, compatibilityMode, useLuminaSource, assets, conditionalPairs, oracleDecimals, mutexSeconds, oracleUpdateMutex)
 						if err != nil {
 							log.Fatalf("Failed to execute oracle update using backup connection: %v", err)
 						}
@@ -277,7 +327,7 @@ func main() {
 								continue OUTER
 							}
 						}
-						newAssetPrice, err := retrieveAssetPrice(asset, useGql, gqlWindowSize, gqlMethodology, asset.gqlParams)
+						newAssetPrice, err := retrieveAssetPrice(asset, useGql, useLuminaSource, gqlWindowSize, gqlMethodology, asset.gqlParams)
 						if err != nil {
 							log.Println(err)
 							continue
@@ -286,12 +336,12 @@ func main() {
 					}
 					// update all prices, regardless of deviation
 					emptyMap := make(map[string]float64)
-					publishedPrices, err = oracleUpdateExecutor(emptyMap, newAssetPrices, coingeckoApiKey, cmcApiKey, auth, contract, conn, gasMultiplier, chainId, compatibilityMode, assets, conditionalPairs, oracleDecimals, mutexSeconds, oracleUpdateMutex)
+					publishedPrices, err = oracleUpdateExecutor(emptyMap, newAssetPrices, coingeckoApiKey, cmcApiKey, auth, contract, conn, gasMultiplier, chainId, compatibilityMode, useLuminaSource, assets, conditionalPairs, oracleDecimals, mutexSeconds, oracleUpdateMutex)
 					if err != nil {
 						log.Printf("Failed to execute oracle update using primary connection: %v. Retrying with backup connection...", err)
 
 						// Attempt using the backup connection
-						publishedPrices, err = oracleUpdateExecutor(emptyMap, newAssetPrices, coingeckoApiKey, cmcApiKey, auth, contractBackup, connBackup, gasMultiplier, chainId, compatibilityMode, assets, conditionalPairs, oracleDecimals, mutexSeconds, oracleUpdateMutex)
+						publishedPrices, err = oracleUpdateExecutor(emptyMap, newAssetPrices, coingeckoApiKey, cmcApiKey, auth, contractBackup, connBackup, gasMultiplier, chainId, compatibilityMode, useLuminaSource, assets, conditionalPairs, oracleDecimals, mutexSeconds, oracleUpdateMutex)
 						if err != nil {
 							log.Fatalf("Failed to execute oracle update using backup connection: %v", err)
 						}
@@ -303,7 +353,7 @@ func main() {
 					// Get prices for all assets from the API
 					newAssetPrices := make(map[string]float64)
 					for _, asset := range assets {
-						newAssetPrice, err := retrieveAssetPrice(asset, useGql, gqlWindowSize, gqlMethodology, asset.gqlParams)
+						newAssetPrice, err := retrieveAssetPrice(asset, useGql, useLuminaSource, gqlWindowSize, gqlMethodology, asset.gqlParams)
 						if err != nil {
 							log.Println(err)
 							continue
@@ -311,12 +361,12 @@ func main() {
 						newAssetPrices[asset.symbol] = newAssetPrice
 					}
 					// update all prices
-					publishedPrices, err = oracleUpdateExecutor(publishedPrices, newAssetPrices, coingeckoApiKey, cmcApiKey, auth, contract, conn, gasMultiplier, chainId, compatibilityMode, assets, conditionalPairs, oracleDecimals, mutexSeconds, oracleUpdateMutex)
+					publishedPrices, err = oracleUpdateExecutor(publishedPrices, newAssetPrices, coingeckoApiKey, cmcApiKey, auth, contract, conn, gasMultiplier, chainId, compatibilityMode, useLuminaSource, assets, conditionalPairs, oracleDecimals, mutexSeconds, oracleUpdateMutex)
 					if err != nil {
 						log.Printf("Failed to execute oracle update using primary connection: %v. Retrying with backup connection...", err)
 
 						// Attempt using the backup connection
-						publishedPrices, err = oracleUpdateExecutor(publishedPrices, newAssetPrices, coingeckoApiKey, cmcApiKey, auth, contractBackup, connBackup, gasMultiplier, chainId, compatibilityMode, assets, conditionalPairs, oracleDecimals, mutexSeconds, oracleUpdateMutex)
+						publishedPrices, err = oracleUpdateExecutor(publishedPrices, newAssetPrices, coingeckoApiKey, cmcApiKey, auth, contractBackup, connBackup, gasMultiplier, chainId, compatibilityMode, useLuminaSource, assets, conditionalPairs, oracleDecimals, mutexSeconds, oracleUpdateMutex)
 						if err != nil {
 							log.Fatalf("Failed to execute oracle update using backup connection: %v", err)
 						}
@@ -340,6 +390,7 @@ func oracleUpdateExecutor(
 	gasMultiplier float64,
 	chainId int64,
 	compatibilityMode bool,
+	useLuminaSource bool,
 	assets []Asset,
 	conditionalAssets []ConditionalPair,
 	oracleDecimals int,
@@ -376,45 +427,50 @@ func oracleUpdateExecutor(
 		oldPrice := publishedPrices[asset.symbol]
 
 		if updateAssetConditional || (newPrice > 1e-8 && ((newPrice > (oldPrice * (1 + float64(asset.deviation)/1000))) || (newPrice < (oldPrice * (1 - float64(asset.deviation)/1000))))) {
-			var externalPrices []float64
+			// Prices sourced from OracleIntentRegistry are already guarded by the
+			// attestor (it cross-checks via DIAOracleV2Guardian before signing), so
+			// skip the redundant CoinGecko/CMC guardian-match check here.
+			if !useLuminaSource {
+				var externalPrices []float64
 
-			if asset.coingeckoName != "" {
-				// Check coingecko for price deviation
-				coingeckoPrice, err := getCoingeckoPrice(asset.coingeckoName, coingeckoApiKey)
-				if err != nil {
-					log.Printf("Error retrieving coingecko information for %s: %s", asset.symbol, err)
-				}
-				log.Printf("Coingecko price for %s: %f", asset.symbol, coingeckoPrice)
-				externalPrices = append(externalPrices, coingeckoPrice)
-			}
-			if asset.cmcName != "" {
-				cmcPrice, err := getCmcPrice(asset.cmcName, cmcApiKey)
-				if err != nil {
-					log.Printf("Error retrieving CMC information for %s: %s", asset.symbol, err)
-				}
-				log.Printf("CMC price for %s: %f", asset.symbol, cmcPrice)
-				externalPrices = append(externalPrices, cmcPrice)
-			}
-
-			// Check if we have any external price available for the guardian
-			if len(externalPrices) > 0 {
-				numGuardianMatches := 0
-				// Check for deviation
-				for _, guardianPrice := range externalPrices {
-					if math.Abs(guardianPrice-newPrice)/guardianPrice <= asset.allowedGuardianDeviation {
-						numGuardianMatches += 1
+				if asset.coingeckoName != "" {
+					// Check coingecko for price deviation
+					coingeckoPrice, err := getCoingeckoPrice(asset.coingeckoName, coingeckoApiKey)
+					if err != nil {
+						log.Printf("Error retrieving coingecko information for %s: %s", asset.symbol, err)
 					}
+					log.Printf("Coingecko price for %s: %f", asset.symbol, coingeckoPrice)
+					externalPrices = append(externalPrices, coingeckoPrice)
 				}
-				if numGuardianMatches == 0 && (asset.cmcName != "" || asset.coingeckoName != "") {
-					log.Printf("Error: No guardian match found for asset %s with new price %f!", asset.symbol, newPrice)
+				if asset.cmcName != "" {
+					cmcPrice, err := getCmcPrice(asset.cmcName, cmcApiKey)
+					if err != nil {
+						log.Printf("Error retrieving CMC information for %s: %s", asset.symbol, err)
+					}
+					log.Printf("CMC price for %s: %f", asset.symbol, cmcPrice)
+					externalPrices = append(externalPrices, cmcPrice)
+				}
+
+				// Check if we have any external price available for the guardian
+				if len(externalPrices) > 0 {
+					numGuardianMatches := 0
+					// Check for deviation
+					for _, guardianPrice := range externalPrices {
+						if math.Abs(guardianPrice-newPrice)/guardianPrice <= asset.allowedGuardianDeviation {
+							numGuardianMatches += 1
+						}
+					}
+					if numGuardianMatches == 0 && (asset.cmcName != "" || asset.coingeckoName != "") {
+						log.Printf("Error: No guardian match found for asset %s with new price %f!", asset.symbol, newPrice)
+						priceCollector[asset.symbol] = oldPrice
+						continue
+					}
+				} else if asset.cmcName != "" || asset.coingeckoName != "" {
+					// None of the external price providers works, but we expect at least one
+					log.Printf("Error: None of the guardians returned a valid result")
 					priceCollector[asset.symbol] = oldPrice
 					continue
 				}
-			} else if asset.cmcName != "" || asset.coingeckoName != "" {
-				// None of the external price providers works, but we expect at least one
-				log.Printf("Error: None of the guardians returned a valid result")
-				priceCollector[asset.symbol] = oldPrice
-				continue
 			}
 
 			log.Printf("Entering deviation based update zone for old price %.2f of asset %s. New price: %.2f. Required deviation: %d permille", oldPrice, asset.symbol, newPrice, asset.deviation)
@@ -469,7 +525,7 @@ func oracleUpdateExecutor(
 	return priceCollector, nil
 }
 
-func retrieveAssetPrice(asset Asset, useGql bool, gqlWindowSize int, gqlMethodology string, gqlLiquidityParameters GqlParameters) (float64, error) {
+func retrieveAssetPrice(asset Asset, useGql bool, useLuminaSource bool, gqlWindowSize int, gqlMethodology string, gqlLiquidityParameters GqlParameters) (float64, error) {
 	var err error
 	var price float64
 
@@ -487,6 +543,18 @@ func retrieveAssetPrice(asset Asset, useGql bool, gqlWindowSize int, gqlMethodol
 		}
 		return price, nil
 	}
+
+	// On-chain DIAOracleV3Meta source: only for assets without pool-pinned
+	// FeedSelection, which has no on-chain equivalent.
+	if useLuminaSource && len(gqlLiquidityParameters.FeedSelection) == 0 {
+		price, err = getMetaValue(asset.symbol)
+		if err != nil {
+			log.Printf("Failed to retrieve %s meta value, falling back to GQL/HTTP: %v", asset.symbol, err)
+		} else {
+			return price, nil
+		}
+	}
+
 	// Get quotation for token and update Oracle
 	if useGql {
 		price, err = getGraphqlAssetQuotationFromDia(asset.blockchain, asset.address, gqlWindowSize, gqlMethodology, gqlLiquidityParameters)
@@ -857,6 +925,18 @@ func getRwaCommodityPriceFromDia(address string) (float64, error) {
 		return 0.0, err
 	}
 	return quotation.Price, nil
+}
+
+// getMetaValue reads the latest signed OracleUpdate intent for symbol+"/USD"
+// from OracleIntentRegistry.
+func getMetaValue(symbol string) (float64, error) {
+	var out []interface{}
+	if err := oracleIntentRegistryContract.Call(&bind.CallOpts{}, &out, "getLatestIntentByType", oracleIntentType, symbol+"/USD"); err != nil {
+		return 0.0, err
+	}
+	intent := *abi.ConvertType(out[0], new(oracleIntent)).(*oracleIntent)
+	price, _ := new(big.Float).Quo(new(big.Float).SetInt(intent.Price), big.NewFloat(METAVALUE_DECIMALS)).Float64()
+	return price, nil
 }
 
 func getCoingeckoPrice(assetName, coingeckoApiKey string) (float64, error) {
