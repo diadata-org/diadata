@@ -5,9 +5,13 @@ import (
 )
 
 func SendError(c *gin.Context, errorCode int, err error) {
+	message := ""
+	if err != nil {
+		message = err.Error()
+	}
 	c.JSON(errorCode,
 		&APIError{
 			ErrorCode:    errorCode,
-			ErrorMessage: err.Error(),
+			ErrorMessage: message,
 		})
 }
