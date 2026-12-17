@@ -114,6 +114,7 @@ func GetAllStates(context *gin.Context) {
 		for _, state := range CacheGlobalState {
 			if state.namespace == namespace {
 				context.JSON(http.StatusOK, state.deployments)
+				return
 			}
 		}
 	}
