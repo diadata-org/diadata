@@ -31,18 +31,44 @@ var fairPriceStalenessTimeout time.Duration
 // contract state.
 var diaOracleV3MetaAbi = `[{"inputs":[{"internalType":"string","name":"key","type":"string"},{"internalType":"uint256","name":"customWindowSize","type":"uint256"},{"internalType":"address","name":"customMethodology","type":"address"},{"internalType":"uint256","name":"customTimeoutSeconds","type":"uint256"},{"internalType":"uint256","name":"customThreshold","type":"uint256"}],"name":"getValueByConfig","outputs":[{"internalType":"uint128","name":"","type":"uint128"},{"internalType":"uint128","name":"","type":"uint128"}],"stateMutability":"view","type":"function"},{"inputs":[],"name":"priceMethodology","outputs":[{"internalType":"address","name":"","type":"address"}],"stateMutability":"view","type":"function"},{"inputs":[],"name":"getTimeoutSeconds","outputs":[{"internalType":"uint256","name":"","type":"uint256"}],"stateMutability":"view","type":"function"},{"inputs":[],"name":"getThreshold","outputs":[{"internalType":"uint256","name":"","type":"uint256"}],"stateMutability":"view","type":"function"}]`
 
+// oracleIntentRegistryAbi exposes OracleIntentRegistry's read-only
+// getLatestIntentByType function, used as an alternative price source when
+// USE_LUMINA_SOURCE is set. Each returned OracleIntent carries a signed,
+// relayed price point rather than a direct oracle aggregation.
+var oracleIntentRegistryAbi = `[{"inputs":[{"internalType":"string","name":"intentType","type":"string"},{"internalType":"string","name":"symbol","type":"string"}],"name":"getLatestIntentByType","outputs":[{"components":[{"internalType":"string","name":"intentType","type":"string"},{"internalType":"string","name":"version","type":"string"},{"internalType":"uint256","name":"chainId","type":"uint256"},{"internalType":"uint256","name":"nonce","type":"uint256"},{"internalType":"uint256","name":"expiry","type":"uint256"},{"internalType":"string","name":"symbol","type":"string"},{"internalType":"uint256","name":"price","type":"uint256"},{"internalType":"uint256","name":"timestamp","type":"uint256"},{"internalType":"string","name":"source","type":"string"},{"internalType":"bytes","name":"signature","type":"bytes"},{"internalType":"address","name":"signer","type":"address"}],"internalType":"struct OracleIntentUtils.OracleIntent","name":"intent","type":"tuple"}],"stateMutability":"view","type":"function"}]`
+
+// oracleIntentType is the only intent type DIA's feeders currently register.
+const oracleIntentType = "OracleUpdate"
+
 // guardedValWindowSize approximates the old 4-minute GQL lookback window: most
 // oracles here write every 30s, so 8 history entries span ~4 minutes.
 const guardedValWindowSize = 8
 
-// METAVALUE_DECIMALS is DIAOracleV3Meta's fixed-point scale: getValueByConfig
-// returns a uint128 value scaled by 1e18.
+// METAVALUE_DECIMALS is DIAOracleV3Meta's and OracleIntentRegistry's shared
+// fixed-point scale: both return values scaled by 1e18.
 const METAVALUE_DECIMALS = 1e18
 
 var diaOracleV3MetaContract *bind.BoundContract
+var oracleIntentRegistryContract *bind.BoundContract
 var metaMethodology common.Address
 var metaTimeoutSeconds *big.Int
 var metaThreshold *big.Int
+
+// oracleIntent mirrors OracleIntentUtils.OracleIntent's field order exactly;
+// abi.JSON unpacks the tuple into this struct via its ABI "tuple" return.
+type oracleIntent struct {
+	IntentType string
+	Version    string
+	ChainId    *big.Int
+	Nonce      *big.Int
+	Expiry     *big.Int
+	Symbol     string
+	Price      *big.Int
+	Timestamp  *big.Int
+	Source     string
+	Signature  []byte
+	Signer     common.Address
+}
 
 func main() {
 	key := utils.Getenv("PRIVATE_KEY", "")
@@ -74,6 +100,12 @@ func main() {
 	}
 	metaAddr := utils.Getenv("DIA_ORACLE_V3_META_ADDR", "0xBd82Fc0067CA5977b86c6EDB579f90DFcFb62D7d")
 	metaRpc := utils.Getenv("DIA_ORACLE_V3_META_RPC", "https://rpc.diadata.org")
+	useLuminaSource, err := strconv.ParseBool(utils.Getenv("USE_LUMINA_SOURCE", "false"))
+	if err != nil {
+		log.Fatalf("Failed to parse useLuminaSource: %v", err)
+	}
+	intentRegistryAddr := utils.Getenv("ORACLE_INTENT_REGISTRY_ADDR", "0x5612599CF48032d7428399d5Fcb99eDcc75c06A7")
+	intentRegistryRpc := utils.Getenv("ORACLE_INTENT_REGISTRY_RPC", "https://rpc.diadata.org")
 
 	addresses := []string{
 		"0xdAC17F958D2ee523a2206206994597C13D831ec7", //USDT
@@ -145,21 +177,33 @@ func main() {
 		log.Fatalf("Failed to Deploy or Bind contract: %v", err)
 	}
 
-	metaConn, err := ethclient.Dial(metaRpc)
-	if err != nil {
-		log.Fatalf("Failed to connect to the DIAOracleV3Meta Ethereum client: %v", err)
-	}
-	parsedMetaAbi, err := abi.JSON(strings.NewReader(diaOracleV3MetaAbi))
-	if err != nil {
-		log.Fatalf("Failed to parse diaOracleV3MetaAbi: %v", err)
-	}
-	diaOracleV3MetaContract = bind.NewBoundContract(common.HexToAddress(metaAddr), parsedMetaAbi, metaConn, nil, nil)
+	if useLuminaSource {
+		intentConn, err := ethclient.Dial(intentRegistryRpc)
+		if err != nil {
+			log.Fatalf("Failed to connect to the OracleIntentRegistry Ethereum client: %v", err)
+		}
+		parsedIntentRegistryAbi, err := abi.JSON(strings.NewReader(oracleIntentRegistryAbi))
+		if err != nil {
+			log.Fatalf("Failed to parse oracleIntentRegistryAbi: %v", err)
+		}
+		oracleIntentRegistryContract = bind.NewBoundContract(common.HexToAddress(intentRegistryAddr), parsedIntentRegistryAbi, intentConn, nil, nil)
+	} else {
+		metaConn, err := ethclient.Dial(metaRpc)
+		if err != nil {
+			log.Fatalf("Failed to connect to the DIAOracleV3Meta Ethereum client: %v", err)
+		}
+		parsedMetaAbi, err := abi.JSON(strings.NewReader(diaOracleV3MetaAbi))
+		if err != nil {
+			log.Fatalf("Failed to parse diaOracleV3MetaAbi: %v", err)
+		}
+		diaOracleV3MetaContract = bind.NewBoundContract(common.HexToAddress(metaAddr), parsedMetaAbi, metaConn, nil, nil)
 
-	// Fetch the Meta contract's currently configured methodology/timeout/threshold
-	// so getValueByConfig can be called with everything unchanged except windowSize.
-	err = loadMetaConfig()
-	if err != nil {
-		log.Fatalf("Failed to load DIAOracleV3Meta config: %v", err)
+		// Fetch the Meta contract's currently configured methodology/timeout/threshold
+		// so getValueByConfig can be called with everything unchanged except windowSize.
+		err = loadMetaConfig()
+		if err != nil {
+			log.Fatalf("Failed to load DIAOracleV3Meta config: %v", err)
+		}
 	}
 
 	ticker := time.NewTicker(time.Duration(frequencySeconds) * time.Second)
@@ -174,7 +218,7 @@ func main() {
 				coingeckoName := cgNames[i]
 				symbol := symbols[i]
 				log.Println("old price", oldPrice)
-				oldPrice, err = periodicOracleUpdateHelper(oldPrice, deviationPermille, auth, contract, conn, blockchain, address, symbol, chainId, coingeckoName, coingeckoApiKey)
+				oldPrice, err = periodicOracleUpdateHelper(oldPrice, deviationPermille, auth, contract, conn, blockchain, address, symbol, chainId, coingeckoName, coingeckoApiKey, useLuminaSource)
 				oldPrices[i] = oldPrice
 				if err != nil {
 					log.Println(err)
@@ -186,21 +230,41 @@ func main() {
 	select {}
 }
 
-func periodicOracleUpdateHelper(oldPrice float64, deviationPermille int, auth *bind.TransactOpts, contract *diaOracleServiceV2.DIAOracleV2, conn *ethclient.Client, blockchain string, address string, symbol string, chainId int64, coingeckoName, coingeckoApiKey string) (float64, error) {
+func periodicOracleUpdateHelper(oldPrice float64, deviationPermille int, auth *bind.TransactOpts, contract *diaOracleServiceV2.DIAOracleV2, conn *ethclient.Client, blockchain string, address string, symbol string, chainId int64, coingeckoName, coingeckoApiKey string, useLuminaSource bool) (float64, error) {
 
 	// Empty quotation for our request
 	var rawQ *models.Quotation
 	rawQ = new(models.Quotation)
 	var err error
-	// special case: vDOT and vASTR: get fair price
+	// special case: vDOT and vASTR
 	if (address == "vASTR" || address == "vDOT") && blockchain == "Bifrost" {
-		fairPrice, err := getFairPriceFromDia(address)
-		if err != nil {
-			// Skip only this update; the caller logs the error and moves on to the next asset.
-			return oldPrice, fmt.Errorf("skipping %s update, failed to retrieve fair price data from DIA: %w", address, err)
+		if useLuminaSource {
+			// OracleIntentRegistry registers vDOT/vASTR under their bare symbol,
+			// unlike every other asset which uses the "<SYMBOL>/USD" convention.
+			intentPrice, err := getIntentValueByKey(address)
+			if err != nil {
+				log.Fatalf("Failed to retrieve %s intent value: %v", address, err)
+				return oldPrice, err
+			}
+			rawQ.Price = intentPrice
+		} else {
+			fairPrice, err := getFairPriceFromDia(address)
+			if err != nil {
+				// Skip only this update; the caller logs the error and moves on to the next asset.
+				return oldPrice, fmt.Errorf("skipping %s update, failed to retrieve fair price data from DIA: %w", address, err)
+			}
+			rawQ.Price = fairPrice
 		}
-		rawQ.Price = fairPrice
 		rawQ.Symbol = address
+	} else if useLuminaSource {
+		// Get price from OracleIntentRegistry and update Oracle
+		intentPrice, err := getIntentValue(symbol)
+		if err != nil {
+			log.Fatalf("Failed to retrieve %s intent value: %v", symbol, err)
+			return oldPrice, err
+		}
+		rawQ.Price = intentPrice
+		rawQ.Symbol = symbol
 	} else {
 		// Get price from DIAOracleV3Meta and update Oracle
 		metaPrice, err := getMetaValue(symbol)
@@ -220,9 +284,14 @@ func periodicOracleUpdateHelper(oldPrice float64, deviationPermille int, auth *b
 		log.Println("Entering deviation based update zone")
 		rawQ.Price = newPrice
 
-		// only perform CG check for asset that is not AUSD
+		// Prices sourced from OracleIntentRegistry are already guarded by the
+		// attestor (it cross-checks against external prices before signing), so
+		// skip the redundant CoinGecko guardian check here for non-vDOT/vASTR
+		// assets. vDOT and vASTR keep their CoinGecko guardian regardless of
+		// useLuminaSource, since OracleIntentRegistry has no equivalent of the
+		// attestor's cross-check for those two.
 		// For vDOT and vASTR do the "deviation from previous update" check
-		if address != "Token:AUSD" && address != "vDOT" && address != "vASTR" {
+		if !useLuminaSource && address != "vDOT" && address != "vASTR" {
 			// check coingecko before sending out an update transaction
 			cgPrice, err := getCoingeckoPrice(coingeckoName, coingeckoApiKey)
 			if err != nil {
@@ -405,6 +474,25 @@ func getMetaValue(symbol string) (float64, error) {
 	}
 	value := result[0].(*big.Int)
 	price, _ := new(big.Float).Quo(new(big.Float).SetInt(value), big.NewFloat(METAVALUE_DECIMALS)).Float64()
+	return price, nil
+}
+
+// getIntentValue reads the latest signed OracleUpdate intent for symbol+"/USD"
+// from OracleIntentRegistry.
+func getIntentValue(symbol string) (float64, error) {
+	return getIntentValueByKey(symbol + "/USD")
+}
+
+// getIntentValueByKey reads the latest signed OracleUpdate intent for key
+// from OracleIntentRegistry. Unlike getIntentValue, key is used as-is: vDOT
+// and vASTR are registered under their bare symbol, without a "/USD" suffix.
+func getIntentValueByKey(key string) (float64, error) {
+	var out []interface{}
+	if err := oracleIntentRegistryContract.Call(&bind.CallOpts{}, &out, "getLatestIntentByType", oracleIntentType, key); err != nil {
+		return 0.0, err
+	}
+	intent := *abi.ConvertType(out[0], new(oracleIntent)).(*oracleIntent)
+	price, _ := new(big.Float).Quo(new(big.Float).SetInt(intent.Price), big.NewFloat(METAVALUE_DECIMALS)).Float64()
 	return price, nil
 }
 
