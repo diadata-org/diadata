@@ -134,7 +134,9 @@ func (r *DiaResolver) GetChartMeta(ctx context.Context, args struct {
 	BaseAsset            *[]Asset
 }) (*FilterPointMetaResolver, error) {
 
-	if containsSpecialChars(*args.Symbol.Value) || containsSpecialChars(*args.Address.Value) || containsSpecialChars(*args.BlockChain.Value) {
+	if containsSpecialChars(*args.Symbol.Value) ||
+		(args.Address.Value != nil && containsSpecialChars(*args.Address.Value)) ||
+		(args.BlockChain.Value != nil && containsSpecialChars(*args.BlockChain.Value)) {
 		return nil, errInvalidInputParams
 	}
 	var (
@@ -377,14 +379,14 @@ func (r *DiaResolver) GetxcFeed(ctx context.Context, args struct {
 	}
 
 	var quoteAssets []dia.Asset
-	if len(*args.QuoteAssets) > 0 {
+	if args.QuoteAssets != nil && len(*args.QuoteAssets) > 0 {
 		for i := range *args.QuoteAssets {
 			quoteAssets = append(quoteAssets, dia.Asset{Address: *(*args.QuoteAssets)[i].Address.Value, Blockchain: *(*args.QuoteAssets)[i].BlockChain.Value})
 		}
 	}
 
 	var exchanges []string
-	if len(*args.Exchanges) > 0 {
+	if args.Exchanges != nil && len(*args.Exchanges) > 0 {
 		for i := range *args.Exchanges {
 			if containsSpecialChars(*(*args.Exchanges)[i].Value) {
 				continue
@@ -783,7 +785,7 @@ func (r *DiaResolver) GetVWALP(ctx context.Context, args struct {
 	}
 
 	var baseAssets []dia.Asset
-	if len(*args.BaseAssets) > 0 {
+	if args.BaseAssets != nil && len(*args.BaseAssets) > 0 {
 		for i := range *args.BaseAssets {
 			if containsSpecialChars(*(*args.BaseAssets)[i].Address.Value) || containsSpecialChars(*(*args.BaseAssets)[i].BlockChain.Value) {
 				continue
@@ -793,7 +795,7 @@ func (r *DiaResolver) GetVWALP(ctx context.Context, args struct {
 	}
 
 	var exchanges []string
-	if len(*args.Exchanges) > 0 {
+	if args.Exchanges != nil && len(*args.Exchanges) > 0 {
 		for i := range *args.Exchanges {
 			if containsSpecialChars(*(*args.Exchanges)[i].Value) {
 				continue
