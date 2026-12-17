@@ -1202,7 +1202,8 @@ func (env *Env) GetTopAssets(c *gin.Context) {
 
 	onlycex, err := strconv.ParseBool(onlycexString)
 	if err != nil {
-		log.Fatal(err)
+		restApi.SendError(c, http.StatusInternalServerError, errors.New("cex flag must be a boolean"))
+		return
 	}
 
 	numAssets, err = strconv.ParseInt(numAssetsString, 10, 64)
