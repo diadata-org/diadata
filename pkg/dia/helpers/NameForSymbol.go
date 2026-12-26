@@ -1114,6 +1114,8 @@ func NameForSymbol(symbol string) string {
 		return "Visio"
 	case "NANO":
 		return "Nano"
+	case "XNO":
+		return "Nano"
 	case "GEERT":
 		return "GeertCoin"
 	case "PASL":
